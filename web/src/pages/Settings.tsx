@@ -481,7 +481,49 @@ function Performance({ data, onSaved }: { data: SettingsPayload;
           + "or renders fail on it.")}
       </fieldset>
       <ErrorNote error={action.error} />
+      <Limits data={data} onSaved={onSaved} />
     </section>
+  );
+}
+
+const LIMIT_KEYS = ["performance.cpu_limit_percent", "performance.memory_limit_gb",
+  "performance.rest_percent"];
+
+function Limits({ data, onSaved }: { data: SettingsPayload; onSaved: (m: string) => void }) {
+  const initial = () => Object.fromEntries(LIMIT_KEYS.map((k) => [k, String(data.settings[k])]));
+  const [v, setV] = useState<Values>(initial);
+  const stored = LIMIT_KEYS.map((k) => data.settings[k]).join("|");
+  useEffect(() => setV(initial()), [stored]);
+  const action = useAction();
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    action.run(async () => {
+      const body = Object.fromEntries(LIMIT_KEYS.map((k) => [k, Number(v[k])]));
+      await api("/api/settings", { method: "PATCH", body });
+      onSaved("Saved. The new limits apply at once.");
+    });
+  };
+  const num = (k: string, label: string, min: number, max: number) => (
+    <label className="field">{label}
+      <input type="number" min={min} max={max} value={v[k]}
+        onChange={(e) => setV({ ...v, [k]: e.target.value })} />
+    </label>
+  );
+  return (
+    <form onSubmit={save}>
+      <fieldset>
+        <legend>How hard FVS may push the computer</legend>
+        <p className="small muted">Lower values keep the computer cooler and quieter during
+          long analyses and renders; work takes longer.</p>
+        <div className="grid-fields">
+          {num("performance.cpu_limit_percent", "Most CPU FVS may use (%)", 10, 100)}
+          {num("performance.memory_limit_gb", "Most memory FVS may use (GB)", 2, 256)}
+          {num("performance.rest_percent", "Pause after heavy work (% of its time)", 0, 200)}
+        </div>
+        <button type="submit" disabled={action.busy}>Save limits</button>
+      </fieldset>
+      <ErrorNote error={action.error} />
+    </form>
   );
 }
 

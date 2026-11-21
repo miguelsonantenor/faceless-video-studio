@@ -14,6 +14,7 @@ import typer
 
 from fvs.config import HOST, ensure_config, ensure_token
 from fvs.doctor import run_doctor, worst
+from fvs.logs import get_logger
 
 app = typer.Typer(add_completion=False, no_args_is_help=True,
                   help="Faceless Video Studio: the local core for Claude-made TikTok videos.")
@@ -33,8 +34,14 @@ def serve(
 
     from fvs.api import create_app
     from fvs.core import Core
+    from fvs.limits import confine
 
     core = Core.open()
+    perf = core.settings.get().performance
+    limits = confine(perf.cpu_limit_percent, perf.memory_limit_gb)
+    if limits is not None:
+        core.settings.on_change = lambda s: limits.apply(
+            s.performance.cpu_limit_percent, s.performance.memory_limit_gb)
     api = create_app(core, extra_origins=dev_origin)
     # An open web app keeps a live-update stream open; without a limit, stopping would
     # wait for it forever.
@@ -43,6 +50,8 @@ def serve(
         timeout_graceful_shutdown=STOP_GRACE_S))
     api.state.request_shutdown = lambda: setattr(server, "should_exit", True)
     server.run()
+    if limits is not None:  # how close the whole tree came to its memory cap
+        get_logger("fvs.limits").info("limits_peak", memory_gb=limits.peak_memory_gb())
 
 
 @app.command()

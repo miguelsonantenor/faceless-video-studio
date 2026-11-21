@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import statistics
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -299,8 +300,12 @@ class Inspiration:
             clip = self._clip(video)
             if ctx is not None:
                 ctx.progress(k / len(s["videos"]), f"Analysing {video['file_name']}")
+            began = time.monotonic()
+            needed = self._missing(clip)
             result = self.analyzer.analyze(
                 clip, EXTRAS, cancelled=(lambda: ctx.cancelled) if ctx else None)
+            if ctx is not None and needed:
+                ctx.rest(time.monotonic() - began)  # dozens of videos: let it cool
             per_video.append({"number": video["number"], "file_name": video["file_name"],
                               "note": video["note"], **measure(result["details"], result)})
         spread = {m: _spread([v[m] for v in per_video]) for m in MEASURES}

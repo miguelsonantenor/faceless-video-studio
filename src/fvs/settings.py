@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -60,9 +61,12 @@ class RenderSettings(_Group):
 
 
 class PerformanceSettings(_Group):
-    """Where heavy work runs: the GPU (encoding, speech recognition) or only the CPU."""
+    """Where heavy work runs, and how hard FVS may push the computer."""
 
     device: Literal["gpu", "cpu"] = "gpu"
+    cpu_limit_percent: int = Field(50, ge=10, le=100)  # 100 = no cap
+    memory_limit_gb: int = Field(8, ge=2, le=256)
+    rest_percent: int = Field(25, ge=0, le=200)  # pause after heavy work, 0 = none
 
 
 class SafeZoneSettings(_Group):
@@ -121,6 +125,9 @@ LABELS: dict[str, str] = {
     "safe_zone.left": "the left safe-zone margin (px)",
     "safe_zone.right": "the right safe-zone margin (px)",
     "performance.device": "where renders and speech recognition run (gpu or cpu)",
+    "performance.cpu_limit_percent": "the most CPU FVS may use (% of the computer)",
+    "performance.memory_limit_gb": "the most memory FVS may use (GB)",
+    "performance.rest_percent": "the pause after heavy work (% of the time it took)",
 }
 
 
@@ -207,6 +214,7 @@ class SettingsService:
         self.db = db
         self.activity = activity
         self.bus = bus
+        self.on_change: Callable[[Settings], None] | None = None
 
     def seed(self) -> None:
         """Insert defaults for keys not stored yet; never overwrite a stored value."""
@@ -272,6 +280,8 @@ class SettingsService:
         self.bus.publish(
             {"type": "settings_changed", "changed": {k: v[1] for k, v in changed.items()}}
         )
+        if self.on_change is not None:
+            self.on_change(new)
         return new
 
 

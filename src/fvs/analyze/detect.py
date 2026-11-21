@@ -26,6 +26,7 @@ MIN_SCENE_S = 0.4
 BLACK_MIN_S = 0.3
 FREEZE_MIN_S = 0.5
 ANALYSIS_HEIGHT = 240
+DECODE_THREADS = 4  # FFmpeg would start a decoder thread per core; this is plenty
 
 _SCENE_RE = re.compile(r"Parsed_metadata.*pts_time:\s*([0-9.]+)")
 _BLACK_RE = re.compile(r"black_start:\s*([0-9.]+)\s+black_end:\s*([0-9.]+)")
@@ -61,7 +62,8 @@ def build_args(path: Path, *, has_audio: bool) -> list[str]:
           f"blackdetect=d={BLACK_MIN_S}:pix_th=0.10,"
           f"freezedetect=n=-60dB:d={FREEZE_MIN_S},"
           f"select='gt(scene,{SCENE_THRESHOLD})',metadata=print")
-    args = ["-hide_banner", "-nostats", "-loglevel", "info", "-i", str(path),
+    args = ["-hide_banner", "-nostats", "-loglevel", "info",
+            "-threads", str(DECODE_THREADS), "-i", str(path),
             "-map", "0:v:0", "-vf", vf]
     if has_audio:
         args += ["-map", "0:a:0", "-af", "ebur128=peak=true:framelog=quiet"]

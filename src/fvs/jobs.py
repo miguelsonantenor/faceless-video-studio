@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -30,6 +31,10 @@ ACTIVE_STATES = ("queued", "running")
 # Idle workers sleep until a job is submitted; this is only a safety net, so an idle core
 # does not touch the database every second.
 IDLE_CHECK_S = 60.0
+# After heavy work the worker rests for a share of the time it took (the setting
+# performance.rest_percent), so long runs leave the computer time to cool down.
+REST_MAX_S = 30.0
+LIGHT_KINDS = frozenset({"voice"})  # waits on the network, not the computer
 log = get_logger("fvs.jobs")
 
 
@@ -52,6 +57,12 @@ class JobContext:
 
     def progress(self, fraction: float, note: str | None = None) -> None:
         self._queue._set_progress(self.job_id, max(0.0, min(1.0, fraction)), note)
+
+    def rest(self, worked_s: float) -> None:
+        """Pause after ``worked_s`` seconds of heavy work; a cancel ends the pause."""
+        self._cancel.wait(self._queue.rest_s(worked_s))
+        if self.cancelled:
+            raise JobCancelled()
 
 
 class StepContext(JobContext):
@@ -113,12 +124,14 @@ class JobQueue:
         *,
         workers: int,
         workspace: Path,
+        rest_percent: Callable[[], int] = lambda: 0,
     ) -> None:
         self.db = db
         self.bus = bus
         self.activity = activity
         self.workspace = workspace
         self.n_workers = max(1, workers)
+        self.rest_percent = rest_percent
         self._handlers: dict[str, Handler] = {}
         self._wake = threading.Condition()
         self._submitted = 0  # counts submits, so a worker never misses a wake-up
@@ -313,7 +326,13 @@ class JobQueue:
                         lambda seen=seen: self._submitted != seen or self._stop.is_set(),
                         timeout=IDLE_CHECK_S)
                 continue
+            began = time.monotonic()
             self._run(row)
+            if row["kind"] not in LIGHT_KINDS:
+                self._stop.wait(self.rest_s(time.monotonic() - began))
+
+    def rest_s(self, worked_s: float) -> float:
+        return min(REST_MAX_S, max(0.0, worked_s) * self.rest_percent() / 100)
 
     def _run(self, row: dict[str, Any]) -> None:
         ev = threading.Event()

@@ -187,3 +187,23 @@ def test_idle_workers_sleep_instead_of_polling(running: Core,
     assert len(claims) <= running.jobs.n_workers  # at most one late wake-up each
     job = running.jobs.submit("echo", {"x": 1})  # and a new job still starts at once
     wait_for(lambda: _state(running, job["id"]) == "done", timeout=5)
+
+
+def test_rest_is_a_share_of_the_work_with_a_ceiling(core: Core) -> None:
+    core.jobs.rest_percent = lambda: 25
+    assert core.jobs.rest_s(8.0) == 2.0
+    assert core.jobs.rest_s(1000.0) == 30.0
+    core.jobs.rest_percent = lambda: 0
+    assert core.jobs.rest_s(8.0) == 0.0
+
+
+def test_a_cancel_ends_the_rest_at_once(core: Core) -> None:
+    core.jobs.rest_percent = lambda: 100
+    ev = threading.Event()
+    ctx = JobContext(core.jobs, {"id": "j", "kind": "k", "project_id": None,
+                                 "payload": "{}"}, ev)
+    threading.Timer(0.1, ev.set).start()
+    began = time.monotonic()
+    with pytest.raises(JobCancelled):
+        ctx.rest(20.0)
+    assert time.monotonic() - began < 2.0

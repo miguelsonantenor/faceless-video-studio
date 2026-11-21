@@ -102,7 +102,8 @@ class Core:
         settings.seed()
         jobs = JobQueue(db, bus, activity,
                         workers=effective_renders_at_once(settings.get()),
-                        workspace=folders.workspace)
+                        workspace=folders.workspace,
+                        rest_percent=lambda: settings.get().performance.rest_percent)
         guard = PathGuard(folders)
         library = Library(db, guard, activity)
         whisper = Whisper(home / "models",

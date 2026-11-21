@@ -40,8 +40,9 @@ def grab_frame(path: Path, t: float, size: tuple[int, int],
                cancelled: Callable[[], bool] | None = None) -> Image.Image | None:
     """One frame at ``t`` seconds, scaled to ``size``; None if there is no frame there."""
     w, h = size
-    res = run_tool("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", f"{t:.3f}",
-                              "-i", str(path), "-frames:v", "1", "-vf", f"scale={w}:{h}",
+    res = run_tool("ffmpeg", ["-hide_banner", "-loglevel", "error", "-threads", "2",
+                              "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1",
+                              "-vf", f"scale={w}:{h}",
                               "-f", "image2pipe", "-c:v", "png", "-"],
                    timeout=60, cancelled=cancelled)
     if res.returncode != 0 or not res.stdout:

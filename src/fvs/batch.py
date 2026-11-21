@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from typing import Any
 
 from fvs.activity import ActivityLog, Source
@@ -128,10 +129,12 @@ class BatchService:
                 else:
                     item["plan"] = "kept the saved Edit Spec"
             else:
+                began = time.monotonic()
                 res = self.renders.render_in(ctx, pid, start=at, end=at + width)
                 item["render"] = {k: res[k] for k in ("render_id", "path") if k in res}
                 if "qa" in res:
                     item["qa"] = res["qa"]
+                ctx.rest(time.monotonic() - began)  # renders back to back: let it cool
             at += width
         item.pop("step", None)
 
