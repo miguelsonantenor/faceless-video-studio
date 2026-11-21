@@ -116,7 +116,8 @@ def detect(path: Path, *, duration_s: float, start_s: float, has_audio: bool,
     if res.returncode != 0:
         raise FvsError(
             ErrorCode.CLIP_UNREADABLE,
-            f"FFmpeg could not analyse {path.name}: {res.stderr_tail(3)}",
+            f"FFmpeg could not analyse {path.name} (exit code {res.returncode}): "
+            f"{res.stderr_tail(3)}",
             "Check that the clip plays; re-export it as MP4 (H.264) if it does not.",
         )
     return parse_output(res.stderr, duration_s=duration_s, start_s=start_s,

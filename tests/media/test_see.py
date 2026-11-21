@@ -213,3 +213,27 @@ def test_ac13_listen_flags_a_removed_sentence(score: Core, clips: dict[str, Path
     diff = seen.data["differences"]
     assert diff["missing_sentences"] == [3], diff
     assert "sentence 3 missing" in seen.data["summary"]
+
+
+def _stereo_wav(path: Path, left: np.ndarray, right: np.ndarray) -> Path:
+    import wave
+
+    pcm = (np.clip(np.stack([left, right], axis=1), -1, 1) * 32767).astype("<i2")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(48_000)
+        w.writeframes(pcm.tobytes())
+    return path
+
+
+def test_clipping_is_counted_per_channel_not_on_a_mono_mix(tmp_path: Path) -> None:
+    """A voice at -1.6 dBFS in both channels is not clipped; folding it to mono added
+    3 dB and reported ~1,800 clipped samples on clean videos."""
+    from fvs.see.listen import clipped_samples
+
+    tone = np.sin(2 * np.pi * 220 * np.arange(48_000) / 48_000)
+    loud = 10 ** (-1.6 / 20) * tone
+    assert clipped_samples(_stereo_wav(tmp_path / "clean.wav", loud, loud)) == 0
+    hot = 1.5 * tone  # really over full scale in the left channel
+    assert clipped_samples(_stereo_wav(tmp_path / "hot.wav", hot, loud)) > 1000

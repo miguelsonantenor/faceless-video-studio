@@ -149,6 +149,7 @@ class Core:
                             output=folders.output)
         reviews = ReviewService(db, projects=projects, specs=specs, exporter=exporter,
                                 activity=activity)
+        renders.on_passed = reviews.export_passed
         batches = BatchService(db, projects=projects, voice=voice, planner=planner,
                                specs=specs, renders=renders, jobs=jobs, budget=budget,
                                activity=activity)
@@ -169,4 +170,5 @@ class Core:
 
     def stop(self) -> None:
         self.jobs.stop()
+        self.whisper.unload()  # its helper process ends with the core
         log.info("core_stopped")

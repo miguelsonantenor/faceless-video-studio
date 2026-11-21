@@ -45,6 +45,9 @@ class VoiceSettings(_Group):
 
 class ExportSettings(_Group):
     destination: Literal["folder", "folder_and_tiktok_draft"] = "folder"
+    # A render that passes every check is exported at once instead of waiting for
+    # review; one with a warning or a failure still waits.
+    auto_export_passed: bool = True
 
 
 class DefaultsSettings(_Group):
@@ -109,6 +112,7 @@ LABELS: dict[str, str] = {
     "voice.daily_budget_chars": "the daily voice budget (characters)",
     "voice.budget_reset_time": "the time the budget day starts",
     "export.destination": "where approved videos go",
+    "export.auto_export_passed": "export a video as soon as it passes every check",
     "defaults.template": "the default template",
     "defaults.inspiration_set": "the inspiration set Claude follows",
     "render.renders_at_once": "renders at the same time (0 = automatic)",

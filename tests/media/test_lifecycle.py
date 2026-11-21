@@ -14,6 +14,7 @@ from PIL import Image
 
 from fvs.api import create_app
 from fvs.core import Core
+from fvs.render import service as render_service
 from tests.conftest import wait_for
 from tests.fake_elevenlabs import FakeElevenLabs, sine_mp3
 from tests.media.conftest import number_of, open_core
@@ -112,6 +113,35 @@ def test_ac12_a_caption_fix_costs_no_characters(lcore: Core) -> None:
     ass = next(p for p in (lcore.projects.folder(proj) / "captions").glob("*.ass")
                if p.stem == Path(result["path"]).stem)
     assert "VOLCANO!" in ass.read_text(encoding="utf-8")
+
+
+PASSED = {"status": "pass", "summary": "All 8 checks passed.", "checks": [],
+          "contact_sheet": None}
+
+
+def test_a_render_that_passes_every_check_is_exported(
+        lcore: Core, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Settings → Export: a video that passed every check does not wait in review."""
+    n = _ready(lcore, ["landscape.mp4"])
+    monkeypatch.setattr(render_service, "run_qa", lambda **kw: PASSED)
+    result = _render(lcore, n)
+    assert result["export"] and (Path(result["export"]) / "video.mp4").is_file()
+    assert lcore.projects.get_row(n)["state"] == "exported"
+    assert "Exported" in result["summary"]
+    assert any("exported automatically" in a["summary"] for a in lcore.activity.recent(5))
+
+
+def test_with_auto_export_off_a_passed_render_waits(
+        lcore: Core, monkeypatch: pytest.MonkeyPatch) -> None:
+    n = _ready(lcore, ["portrait.mp4"])
+    monkeypatch.setattr(render_service, "run_qa", lambda **kw: PASSED)
+    lcore.settings.update({"export.auto_export_passed": False}, source="creator")
+    try:
+        result = _render(lcore, n)
+    finally:
+        lcore.settings.update({"export.auto_export_passed": True}, source="creator")
+    assert result["export"] is None
+    assert lcore.projects.get_row(n)["state"] == "claude_check"
 
 
 def test_ac14_one_video_from_three_clips(lcore: Core) -> None:

@@ -151,6 +151,14 @@ class ReviewService:
             return {"items": [], "summary": "No project in review passed every check."}
         return self.decide(passed, "approve", by=by)
 
+    def export_passed(self, project: int) -> dict[str, Any]:
+        """A render that passed every check goes straight out: ready, then approved. The
+        creator decided this through the setting (Settings → Export), so it is recorded
+        as theirs, with a note saying it was automatic."""
+        note = "exported automatically: it passed every check"
+        self._one(project, "ready", note, False, "creator")
+        return self._one(project, "approve", note, False, "creator")
+
     # ---- restore (PRJ-5) ---------------------------------------------------------------
 
     def restore(self, project: int | str, *, script_version: int | None = None,

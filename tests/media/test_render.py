@@ -15,6 +15,7 @@ from fvs.core import Core
 from fvs.media.encoders import ENCODER_ARGS, gpu_encoder
 from fvs.qa.checks import caption_events
 from fvs.render import service as render_service
+from fvs.see.listen import clipped_samples
 from tests.conftest import wait_for
 from tests.fake_elevenlabs import FakeElevenLabs, sine_mp3
 from tests.media.conftest import number_of, open_core
@@ -98,6 +99,7 @@ def test_ac3_loudness_and_true_peak(rendered: dict) -> None:
                   has_audio=True).loudness
     assert abs(loud["integrated_lufs"] + 14) <= 1.0, loud
     assert loud["true_peak_dbtp"] <= -1.0, loud
+    assert clipped_samples(Path(rendered["path"])) == 0  # as decoded from the AAC
 
 
 def test_state_render_row_command_log_and_reuse(rcore: Core, rendered: dict) -> None:

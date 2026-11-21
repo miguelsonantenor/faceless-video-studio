@@ -5,9 +5,10 @@
 2. Missing sentences are made in order with ElevenLabs' with-timestamps endpoint,
    passing up to 3 previous request IDs for stitching where the model allows it (VO-2).
    Each call is recorded in the cost ledger, and the budget is checked before each one.
-3. The sentence audio is decoded to 48 kHz samples, joined with exact silence for
-   ``[pause]`` markup (VO-3), and written as one WAV track plus a timings file with
-   sentence and caption-word times.
+3. The sentence audio is decoded to 48 kHz samples, its dead air is cut (see
+   :mod:`fvs.voice.silence`), and it is joined with exact silence for ``[pause]`` markup
+   (VO-3) and written as one WAV track plus a timings file with sentence and
+   caption-word times.
 
 A run that stops halfway (error, budget, cancel) loses nothing: every sentence already
 made stays cached and is never billed again.
@@ -38,6 +39,7 @@ from fvs.timeutil import now_iso, utcnow
 from fvs.voice.budget import Budget
 from fvs.voice.elevenlabs import ElevenLabs
 from fvs.voice.profiles import VoiceProfile, VoiceProfiles
+from fvs.voice.silence import move_alignment, tighten
 from fvs.voice.timing import caption_words
 
 SAMPLE_RATE = 48_000
@@ -276,12 +278,14 @@ class VoiceService:
 
         chunks, timed, offset = [], [], 0.0
         for s, row in zip(sentences, rows, strict=True):
-            pcm = decode_pcm(Path(row["audio_path"]), SAMPLE_RATE, cancelled)
+            pcm, cuts = tighten(decode_pcm(Path(row["audio_path"]), SAMPLE_RATE, cancelled),
+                                SAMPLE_RATE)
             length = len(pcm) / SAMPLE_RATE
             alignment = json.loads(Path(row["alignment_path"]).read_text(encoding="utf-8"))
+            moved_alignment = move_alignment(alignment["alignment"], cuts, SAMPLE_RATE)
             words = [{**w, "start": round(w["start"] + offset, 3),
                       "end": round(w["end"] + offset, 3)}
-                     for w in caption_words(s["groups"], alignment["alignment"], length)]
+                     for w in caption_words(s["groups"], moved_alignment, length)]
             timed.append({"i": s["i"], "start": round(offset, 3),
                           "end": round(offset + length, 3), "caption": s["caption"],
                           "spoken": s["spoken"], "pause_after_s": s["pause_after_s"],

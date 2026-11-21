@@ -90,7 +90,14 @@ def test_inputs_are_cut_at_the_source_with_a_margin() -> None:
     i = [k for k, a in enumerate(args) if a == "-i"]
     assert [args[k + 1] for k in i] == ["/in/a.mp4", "/in/b.mp4", "/in/a.mp4",
                                         str(Path("voice/v.wav"))]
-    assert args[i[0] - 4:i[0]] == ["-ss", "2.0000", "-t", "1.7500"]
+    assert args[i[0] - 6:i[0]] == ["-threads", "4", "-ss", "2.0000", "-t", "1.7500"]
+
+
+def test_each_clip_decoder_gets_a_few_threads_not_one_per_cpu_thread() -> None:
+    """Each segment is its own input; unlimited, a 6-segment render took 1.55 GB."""
+    plan = _plan()
+    assert plan.args.count("-threads") == 3  # the three clip inputs, not the voice
+    assert "-threads" not in plan.measure_args  # the loudness pass decodes no video
 
 
 def test_stages_appear_in_the_graph() -> None:
@@ -120,6 +127,18 @@ def test_second_pass_applies_the_measurement() -> None:
     graph = plan.args[plan.args.index("-filter_complex") + 1]
     assert ("loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=-23.5:measured_TP=-4.0:"
             "measured_LRA=3.1:measured_thresh=-34.0:offset=0.4:linear=true") in graph
+
+
+def test_a_limiter_after_resampling_keeps_peaks_under_the_limit() -> None:
+    """loudnorm limits at 192 kHz; going back to 48 kHz and AAC let true peaks creep past
+    the limit, so the last step holds them 1 dB under it (-1 dBTP)."""
+    graph = _plan(measured=parse_loudnorm(
+        '{"input_i": "-20", "input_tp": "-0.5", "input_lra": "3", "input_thresh": "-30",'
+        ' "target_offset": "0"}')).args
+    chain = graph[graph.index("-filter_complex") + 1]
+    tail = chain[chain.index("loudnorm"):]
+    assert tail.index("aformat") < tail.index("alimiter")  # at the output rate
+    assert "alimiter=limit=0.7943:attack=1:release=50:level=false:latency=true" in tail
 
 
 def test_mute_drops_the_original_sound() -> None:

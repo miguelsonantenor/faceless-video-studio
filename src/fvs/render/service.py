@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -93,6 +94,8 @@ class RenderService:
         self.jobs = jobs
         self.activity = activity
         self.fonts_dir = fonts_dir
+        # Set by the core to the review service's export_passed (it is made later).
+        self.on_passed: Callable[[int], dict[str, Any]] | None = None
         jobs.register("render", self.run_job)
 
     # ---- starting --------------------------------------------------------------------
@@ -271,13 +274,25 @@ class RenderService:
             row = self.projects.get_row(proj["id"], conn)
             self.projects.advance(conn, row, "render_done", fields={"render_id": render_id},
                                   stale_remove=("render",))
+        summary = (f"Rendered #{proj['number']}: a {info.duration_s:.1f} s video in "
+                   f"{render_seconds:.0f} s. {report['summary']}")
+        export = None
+        if (report["status"] == "pass" and self.on_passed is not None
+                and self.settings.get().export.auto_export_passed):
+            try:
+                export = self.on_passed(proj["number"]).get("export")
+            except Exception as exc:  # noqa: BLE001 - the finished render must not be lost
+                log.warning("auto_export_failed", project=proj["number"], error=str(exc))
+                warnings.append("It passed every check but was not exported: "
+                                f"{exc.message if isinstance(exc, FvsError) else exc}")
+            else:
+                summary += " Exported, as it passed every check."
         return {"project": proj["number"], "render_id": render_id, "path": str(final),
                 "duration_s": info.duration_s, "bytes": final.stat().st_size,
                 "seconds": seconds, "render_seconds": render_seconds, "warnings": warnings,
                 "encoder": inputs.encoder,
                 "qa": {"status": report["status"], "summary": report["summary"]},
-                "summary": f"Rendered #{proj['number']}: a {info.duration_s:.1f} s video "
-                           f"in {render_seconds:.0f} s. {report['summary']}"}
+                "export": export, "summary": summary}
 
     def _qa(self, *, proj: dict[str, Any], ctx: JobContext, **kw: Any) -> dict[str, Any]:
         """The QA report; a check that cannot run never loses the finished render."""

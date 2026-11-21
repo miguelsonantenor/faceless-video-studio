@@ -2,7 +2,8 @@
 
 - Word differences: script and transcript are lower-cased and stripped of punctuation,
   then aligned with difflib into missing, extra and changed words. A sentence counts as
-  missing when most of its words are.
+  missing when most of its words are. A changed word that sounds alike (a brand name
+  Whisper spells its own way) counts as heard.
 - Loudness over time: momentary loudness (400 ms) per track from ``ebur128`` frame
   metadata, one FFmpeg run for all tracks, drawn as one 1024×300 chart.
 - Silences over 0.7 s (``silencedetect``), clipped samples, integrated loudness and
@@ -23,7 +24,6 @@ from PIL import Image, ImageDraw, ImageFont
 
 from fvs.compile.graph import Graph, f
 from fvs.errors import ErrorCode, FvsError
-from fvs.media.audio import decode_pcm
 from fvs.media.tools import run_tool
 
 SILENCE_DB = -45
@@ -34,6 +34,8 @@ FLOOR_LU = -60.0
 STEM_COLOURS = {"mix": (235, 235, 235), "voice": (255, 205, 60), "original": (90, 170, 255),
                 "music": (255, 110, 160), "clip": (90, 170, 255)}
 MISSING_SHARE = 0.6  # a sentence is "missing" when this share of its words is
+ALIKE_RATIO = 0.6  # a changed word this close in letters was heard, just spelled apart
+ALIKE_MAX_WORDS = 3  # ... when the change is at most this many script words
 
 _WORD = re.compile(r"[\w']+")
 _SILENCE_START = re.compile(r"silence_start:\s*(-?[0-9.]+)")
@@ -48,6 +50,17 @@ def words_of(text: str) -> list[str]:
     return [w.strip("'") for w in _WORD.findall(text) if w.strip("'")]
 
 
+def sounds_alike(expected: str, heard: str) -> bool:
+    """Whisper spelling a name its own way ("Nadira" → "nadera", "Qasim Al" → "kasem
+    el") is not a missing word: the letters stay close (0.67–0.96 on brand names),
+    where a different phrase scores 0.2–0.4."""
+    def letters(s: str) -> str:
+        return s.replace(" ", "").replace("q", "k")
+
+    return difflib.SequenceMatcher(None, letters(expected),
+                                   letters(heard)).ratio() >= ALIKE_RATIO
+
+
 def compare(sentences: list[str], heard: list[dict[str, Any]]) -> dict[str, Any]:
     """Align the script's sentences with the words Whisper heard (each with start/end)."""
     script = [(w, i) for i, s in enumerate(sentences) for w in words_of(s)]
@@ -56,6 +69,7 @@ def compare(sentences: list[str], heard: list[dict[str, Any]]) -> dict[str, Any]
                                  autojunk=False)
     missing, extra, changed = [], [], []
     missing_per_sentence = [0] * len(sentences)
+    alike_words = 0
 
     def at(j: int) -> float | None:
         return said[min(j, len(said) - 1)][1]["start"] if said else None
@@ -70,11 +84,15 @@ def compare(sentences: list[str], heard: list[dict[str, Any]]) -> dict[str, Any]
             extra.append({"words": " ".join(w for w, _ in said[j1:j2]),
                           "start": said[j1][1]["start"], "end": said[j2 - 1][1]["end"]})
         elif tag == "replace":
-            changed.append({"sentence": script[i1][1] + 1,
-                            "expected": " ".join(w for w, _ in script[i1:i2]),
-                            "heard": " ".join(w for w, _ in said[j1:j2]),
+            expected = " ".join(w for w, _ in script[i1:i2])
+            heard_words = " ".join(w for w, _ in said[j1:j2])
+            alike = i2 - i1 <= ALIKE_MAX_WORDS and sounds_alike(expected, heard_words)
+            if alike:
+                alike_words += i2 - i1
+            changed.append({"sentence": script[i1][1] + 1, "expected": expected,
+                            "heard": heard_words, "sounds_alike": alike,
                             "start": said[j1][1]["start"], "end": said[j2 - 1][1]["end"]})
-    matched = sum(b.size for b in sm.get_matching_blocks())
+    matched = sum(b.size for b in sm.get_matching_blocks()) + alike_words
     counts = [sum(1 for _, s in script if s == i) for i in range(len(sentences))]
     gone = [i + 1 for i, (m, n) in enumerate(zip(missing_per_sentence, counts, strict=True))
             if n and m / n >= MISSING_SHARE]
@@ -141,7 +159,17 @@ def measure(inputs: list[str], g: Graph, stems: dict[str, str], main: str, workd
 
 
 def clipped_samples(media: Path, cancelled: Callable[[], bool] | None = None) -> int:
-    samples = decode_pcm(media, 48_000, cancelled)
+    """Samples at full scale in any channel, as stored. Not on a mono mix: folding
+    stereo to mono adds up to 3 dB, which reported ~1,800 clipped samples in videos
+    whose channels peaked at -1.6 dBFS."""
+    res = run_tool("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", str(media),
+                              "-map", "0:a:0", "-vn", "-f", "f32le", "-"],
+                   cancelled=cancelled, timeout=600)
+    if res.returncode != 0:
+        raise FvsError(ErrorCode.CLIP_UNREADABLE,
+                       f"The sound of {media.name} could not be decoded: {res.stderr_tail(2)}",
+                       "Check that the file plays with sound, then try again.")
+    samples = np.frombuffer(res.stdout, dtype=np.float32)
     return int(np.count_nonzero(np.abs(samples) >= CLIP_LEVEL))
 
 

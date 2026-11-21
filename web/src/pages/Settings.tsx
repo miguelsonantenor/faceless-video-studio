@@ -306,6 +306,7 @@ function ConnectClaude({ data, onSaved }: { data: SettingsPayload;
 function Folders({ data, onSaved }: { data: SettingsPayload; onSaved: (m: string) => void }) {
   const [output, setOutput] = useState(data.folders.output);
   const [dest, setDest] = useState(String(data.settings["export.destination"]));
+  const [autoExport, setAutoExport] = useState(Boolean(data.settings["export.auto_export_passed"]));
   const action = useAction();
 
   const save = (e: FormEvent) => {
@@ -314,7 +315,8 @@ function Folders({ data, onSaved }: { data: SettingsPayload; onSaved: (m: string
       if (output !== data.folders.output) {
         await api("/api/folders", { method: "PUT", body: { output } });
       }
-      await api("/api/settings", { method: "PATCH", body: { "export.destination": dest } });
+      await api("/api/settings", { method: "PATCH", body: {
+        "export.destination": dest, "export.auto_export_passed": autoExport } });
       onSaved(output !== data.folders.output
         ? "Saved. The new output folder is used after FVS restarts." : "Saved.");
     });
@@ -358,6 +360,12 @@ function Folders({ data, onSaved }: { data: SettingsPayload; onSaved: (m: string
           Also upload a TikTok draft (coming later)
         </label>
       </fieldset>
+      <label style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 32 }}>
+        <input type="checkbox" style={{ minHeight: 0 }} checked={autoExport}
+          onChange={(e) => setAutoExport(e.target.checked)} />
+        Export a video as soon as it passes every check (one with a warning or a failed
+        check still waits for your review)
+      </label>
       <div><button disabled={action.busy}>Save</button></div>
       <ErrorNote error={action.error} />
     </form>

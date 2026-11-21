@@ -54,6 +54,7 @@ PAN_SCALE = 1.1
 DUCK_RAMP_S = 0.15
 INPUT_MARGIN_S = 0.25  # read a little past the cut so the trim, not the input, ends it
 AUDIO_FMT = f("aformat", sample_rates=SAMPLE_RATE, channel_layouts="stereo")
+DECODE_THREADS = 4  # per clip input (see input_args)
 
 
 @dataclass
@@ -241,6 +242,17 @@ def loudnorm(spec: EditSpec, measured: dict[str, Any] | None) -> str:
              linear="true")
 
 
+def peak_limiter(spec: EditSpec) -> str:
+    """The last audio step, at the output rate. When loudnorm has to limit, it does so at
+    192 kHz; resampling to 48 kHz and AAC then let true peaks creep past the limit
+    (-0.7 dBTP against -1 on a dense ElevenLabs voice). This holds them 1 dB under the
+    limit, leaving AAC its margin; it only touches peaks (no auto level) and keeps the
+    audio in sync with the picture (latency compensated)."""
+    limit = 10 ** ((spec.audio.loudness.true_peak_db - 1.0) / 20)
+    return f("alimiter", limit=round(limit, 4), attack=1, release=50, level="false",
+             latency="true")
+
+
 def parse_loudnorm(stderr: str) -> dict[str, Any]:
     match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", stderr, re.DOTALL)
     if match is None:
@@ -259,6 +271,12 @@ def input_args(timeline: dict[str, Any], spec: EditSpec, inputs: Inputs, *,
         src_len = seg["src_out"] - seg["src_in"] + INPUT_MARGIN_S
         if audio_only:
             args.append("-vn")
+        else:
+            # Every segment is its own input, and each decoder otherwise takes a thread and
+            # frame buffers per CPU thread although only one plays at a time: a 6-segment
+            # 1080×1920 60 fps render peaked at 1.55 GB and 114 threads; with 4 per input
+            # 1.14 GB and 60 threads, 10 % slower.
+            args += ["-threads", str(DECODE_THREADS)]
         args += ["-ss", f"{seg['src_in']:.4f}", "-t", f"{src_len:.4f}", "-i", clip["path"]]
     voice_idx = len(timeline["segments"])
     args += ["-i", str(inputs.voice_path)]
@@ -307,7 +325,7 @@ def compile_render(spec: EditSpec, timeline: dict[str, Any], inputs: Inputs, *,
         video = g.one([video], [sub, f("format", "yuv420p")], "cap")
     g.chain([video], ["null"], ["vout"])
     mixed = _audio(g, spec, timeline, inputs, v_idx, m_idx)
-    g.chain([mixed], [loudnorm(spec, measured), AUDIO_FMT], ["aout"])
+    g.chain([mixed], [loudnorm(spec, measured), AUDIO_FMT, peak_limiter(spec)], ["aout"])
     args = ["-y", "-hide_banner", "-nostats", "-progress", "pipe:1", *in_args,
             "-filter_complex", g.render(), "-map", "[vout]", "-map", "[aout]",
             *ENCODER_ARGS[inputs.encoder], "-pix_fmt", "yuv420p", "-r", str(inputs.fps),

@@ -116,8 +116,27 @@ def test_extra_and_changed_words() -> None:
     d = ears.compare(["Lightning is hot."], _heard("Um lightning was hot"))
     assert d["extra"][0]["words"] == "um"
     assert d["changed"][0] == {"sentence": 1, "expected": "is", "heard": "was",
+                               "sounds_alike": False,
                                "start": pytest.approx(0.6), "end": pytest.approx(0.85)}
     assert ears.compare(["It's here."], _heard("it’s HERE"))["match"] == 1.0
+
+
+def test_names_spelled_differently_count_as_heard() -> None:
+    """Every word spoken, the names (made up here) spelled Whisper's way."""
+    d = ears.compare(["Four Nadira jars.", "Qasim Al Noor is the bright one.",
+                      "Rihaab Black is the calm one."],
+                     _heard("Four Nadera jars. Kasem el Noor is the bright one. "
+                            "Rihab Black is the calm one."))
+    assert d["match"] == 1.0 and d["missing"] == []
+    assert [c["sounds_alike"] for c in d["changed"]] == [True, True, True]
+    assert d["changed"][1] == {"sentence": 2, "expected": "qasim al", "heard": "kasem el",
+                               "sounds_alike": True,
+                               "start": pytest.approx(0.9), "end": pytest.approx(1.45)}
+
+
+def test_a_different_phrase_is_still_a_change() -> None:
+    d = ears.compare(["Grab the duo today."], _heard("I love you today"))
+    assert not d["changed"][0]["sounds_alike"] and d["match"] == 0.25
 
 
 R128 = """frame:0    pts:0       pts_time:0

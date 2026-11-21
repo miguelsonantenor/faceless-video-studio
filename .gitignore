@@ -11,3 +11,6 @@ node_modules/
 *.tsbuildinfo
 tests/fixtures/media/
 .env
+
+# Personal video work stays on this computer, never on GitHub
+INSPIRATIONAL_GUIDELINE.md
