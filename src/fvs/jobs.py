@@ -133,6 +133,7 @@ class JobQueue:
         self.n_workers = max(1, workers)
         self.rest_percent = rest_percent
         self._handlers: dict[str, Handler] = {}
+        self._on_cancel: dict[str, Callable[[dict[str, Any]], None]] = {}
         self._wake = threading.Condition()
         self._submitted = 0  # counts submits, so a worker never misses a wake-up
         self._stop = threading.Event()
@@ -142,18 +143,33 @@ class JobQueue:
 
     # ---- registration and lifecycle -------------------------------------------------
 
-    def register(self, kind: str, handler: Handler) -> None:
+    def register(self, kind: str, handler: Handler, *,
+                 on_cancel: Callable[[dict[str, Any]], None] | None = None) -> None:
+        """``on_cancel`` is called with the job once it has ended cancelled."""
         self._handlers[kind] = handler
+        if on_cancel is not None:
+            self._on_cancel[kind] = on_cancel
+
+    def _cancelled(self, job_id: str) -> None:
+        job = self.get(job_id)
+        hook = self._on_cancel.get(job["kind"])
+        if hook is None:
+            return
+        try:
+            hook(job)
+        except Exception:  # noqa: BLE001 - tidying up must never break the queue
+            log.exception("on_cancel_failed", job_id=job_id, kind=job["kind"])
 
     def recover(self) -> dict[str, int]:
         """Run once at start-up, before workers start."""
-        requeued = failed = cancelled = 0
+        requeued = failed = 0
+        ended: list[str] = []
         at = now_iso()
         with self.db.transaction() as conn:
             for row in conn.execute("SELECT * FROM jobs WHERE state = 'running'").fetchall():
                 if row["cancel_requested"]:
                     self._finish(conn, row["id"], "cancelled", at)
-                    cancelled += 1
+                    ended.append(row["id"])
                 elif row["attempt"] < MAX_ATTEMPTS:
                     conn.execute(
                         "UPDATE jobs SET state = 'queued', attempt = attempt + 1, progress = 0, "
@@ -176,7 +192,10 @@ class JobQueue:
                 "SELECT id FROM jobs WHERE state = 'queued' AND cancel_requested = 1"
             ).fetchall():
                 self._finish(conn, row["id"], "cancelled", at)
-                cancelled += 1
+                ended.append(row["id"])
+        for job_id in ended:
+            self._cancelled(job_id)
+        cancelled = len(ended)
         removed = len(remove_temp_files(self.workspace))
         counts = {"requeued": requeued, "failed": failed, "cancelled": cancelled,
                   "temp_files_removed": removed}
@@ -277,7 +296,8 @@ class JobQueue:
         at = now_iso()
         with self.db.transaction() as conn:
             row = conn.execute("SELECT state FROM jobs WHERE id = ?", (job_id,)).fetchone()
-            if row["state"] == "queued":
+            was_queued = row["state"] == "queued"
+            if was_queued:
                 self._finish(conn, job_id, "cancelled", at)
             elif row["state"] == "running":
                 conn.execute(
@@ -288,6 +308,8 @@ class JobQueue:
             ev = self._cancel_events.get(job_id)
         if ev is not None:
             ev.set()
+        if was_queued:
+            self._cancelled(job_id)  # a running job reports its own end, in _run
         job = self.get(job_id)
         self.bus.publish({"type": "job", "job": job})
         return job
@@ -371,6 +393,8 @@ class JobQueue:
                     (1 if state == "failed" else 0,
                      json.dumps(error.to_dict()) if error else None, at, row["project_id"]),
                 )
+        if state == "cancelled":
+            self._cancelled(row["id"])
         job = self.get(row["id"])
         self.bus.publish({"type": "job", "job": job})
         summary = (result or {}).get("summary") if state == "done" else None

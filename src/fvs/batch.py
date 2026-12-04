@@ -46,7 +46,8 @@ class BatchService:
         self.jobs = jobs
         self.budget = budget
         self.activity = activity
-        jobs.register("batch", self.run_job)
+        jobs.register("batch", self.run_job,
+                      on_cancel=lambda job: self.renders.release(job["payload"]["projects"]))
 
     def run(self, projects: list[int | str], steps: list[str], *,
             template: str | None = None, voice: str | None = None,

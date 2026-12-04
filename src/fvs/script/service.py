@@ -3,12 +3,15 @@
 Each save is a new, never-changed version with its numbered sentences. Saving moves the
 project to Scripted and marks an existing voiceover and render stale (DS 7). Saving the
 same script again is a no-op, so a retried call never creates a duplicate version.
+A field left out of a save (hook, post caption, hashtags, notes, title, language) keeps
+its value from the version before; an empty value clears it.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import statistics
 import uuid
 from typing import Any
 
@@ -16,6 +19,7 @@ from fvs.activity import ActivityLog, Source
 from fvs.errors import ErrorCode, FvsError
 from fvs.projects import Projects, next_state
 from fvs.script.markup import Sentence, check_language, parse_script
+from fvs.script.numbers import spoken_units
 from fvs.settings import SettingsService
 from fvs.store import Database
 from fvs.timeutil import now_iso
@@ -25,9 +29,18 @@ HOOK_MAX_WORDS = 8
 _FIELDS = ("title", "voiceover_text", "hook", "post_caption", "hashtags", "language", "notes")
 
 
-def estimate_seconds(sentences: list[Sentence], words_per_minute: int) -> float:
-    words = sum(s.word_count for s in sentences)
+PACE_SAMPLES = 30  # a voice's pace is learnt from its latest voiceovers
+PACE_MIN_SAMPLES = 3
+
+
+def estimate_seconds(sentences: list[Sentence], words_per_minute: int,
+                     pace: float | None = None) -> float:
+    """Words at the profile's rate, or, once the voice has made voiceovers, what it has
+    to say (``spoken_units``) at the pace it really speaks (``pace``, seconds a unit)."""
     pauses = sum(s.pause_after_s for s in sentences)
+    if pace is not None:
+        return round(sum(spoken_units(s.spoken) for s in sentences) * pace + pauses, 1)
+    words = sum(s.word_count for s in sentences)
     return round(words * 60.0 / words_per_minute + pauses, 1)
 
 
@@ -63,6 +76,11 @@ def _hashtags(tags: list[str] | str | None) -> list[str]:
     return out
 
 
+def _kept(new: str | None, previous: str | None) -> str | None:
+    """A text field of a new version: left out keeps the last one, "" clears it."""
+    return previous if new is None else new.strip() or None
+
+
 def sentence_public(i: int, s: dict[str, Any]) -> dict[str, Any]:
     return {"i": i, "caption": s["caption_text"], "spoken": s["spoken_text"],
             "pause_after_s": s["pause_after_s"], "emphasis": json.loads(s["emphasis"])}
@@ -86,7 +104,8 @@ class ScriptService:
         next_state(proj, "script_saved")  # refuse early, before any parsing work
         check_language(voiceover)
         sentences = parse_script(voiceover)
-        hook = (hook or "").strip() or None
+        previous = self.current(proj) if proj["script_v"] else {}
+        hook = _kept(hook, previous.get("hook"))
         if hook and len(hook.split()) > HOOK_MAX_WORDS:
             raise FvsError(ErrorCode.SCRIPT_INVALID,
                            f"The hook has {len(hook.split())} words; it may have at most "
@@ -95,7 +114,7 @@ class ScriptService:
                            example='"hook": "This volcano makes its own lightning"')
         profile = self.profiles.get(voice)
         settings = self.settings.get()
-        est = estimate_seconds(sentences, profile.words_per_minute)
+        est = estimate_seconds(sentences, profile.words_per_minute, self.pace(profile.alias))
         if est > settings.video.max_seconds:
             cut = math.ceil((est - settings.video.max_seconds) * profile.words_per_minute / 60)
             raise FvsError(ErrorCode.SCRIPT_TOO_LONG,
@@ -103,15 +122,15 @@ class ScriptService:
                            f"maximum of {settings.video.max_seconds} s. Nothing was saved.",
                            f"Cut about {cut} words, then save again.")
 
-        previous = self.current(proj) if proj["script_v"] else None
         fields = {
-            "title": (title or (previous or {}).get("title") or proj["title"]).strip(),
+            "title": (title or previous.get("title") or proj["title"]).strip(),
             "voiceover_text": voiceover.strip(),
             "hook": hook,
-            "post_caption": (post_caption or "").strip() or None,
-            "hashtags": json.dumps(_hashtags(hashtags)),
-            "language": language or (previous or {}).get("language") or profile.language,
-            "notes": (notes or "").strip() or None,
+            "post_caption": _kept(post_caption, previous.get("post_caption")),
+            "hashtags": json.dumps(_hashtags(
+                previous.get("hashtags") if hashtags is None else hashtags)),
+            "language": language or previous.get("language") or profile.language,
+            "notes": _kept(notes, previous.get("notes")),
         }
         with self.db.transaction() as conn:
             proj = self.projects.get_row(proj["id"], conn)
@@ -166,6 +185,25 @@ class ScriptService:
                            "max_seconds": settings.video.target_max_seconds,
                            "hard_max_seconds": settings.video.max_seconds},
                 "warnings": warnings, "summary": summary}
+
+    def pace(self, voice_alias: str) -> float | None:
+        """Seconds per spoken unit over the voice's latest voiceovers (the median), or
+        None while it has made too few. The profile's words a minute is only a guess;
+        measured this way the estimate lands within a few percent of the real length."""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT v.id, v.duration_s, s.spoken_text, s.pause_after_s FROM "
+                "(SELECT * FROM voiceovers WHERE voice_alias = ? ORDER BY created_at DESC "
+                "LIMIT ?) v JOIN script_versions sv ON sv.project_id = v.project_id AND "
+                "sv.version = v.script_version JOIN sentences s ON "
+                "s.script_version_id = sv.id", (voice_alias, PACE_SAMPLES)).fetchall()
+        said: dict[str, list[float]] = {}
+        for r in rows:
+            total = said.setdefault(r["id"], [r["duration_s"], 0.0])
+            total[0] -= r["pause_after_s"]
+            total[1] += spoken_units(r["spoken_text"])
+        paces = [seconds / units for seconds, units in said.values() if units]
+        return statistics.median(paces) if len(paces) >= PACE_MIN_SAMPLES else None
 
     def current(self, proj: dict[str, Any]) -> dict[str, Any]:
         """The project's current script version with its sentences."""

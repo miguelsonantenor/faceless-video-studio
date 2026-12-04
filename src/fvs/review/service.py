@@ -13,12 +13,13 @@ BAT-3, EXP-1).
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any, Literal
 
 from fvs.activity import ActivityLog, Source
 from fvs.errors import ErrorCode, FvsError
 from fvs.export.exporter import Exporter
-from fvs.projects import STATE_LABELS, Projects, next_state, project_public
+from fvs.projects import STATE_LABELS, Projects, next_state, project_public, resume_state
 from fvs.spec.service import SpecService
 from fvs.store import Database
 from fvs.timeutil import now_iso
@@ -34,8 +35,10 @@ DONE_WORDS = {"ready": "marked ready for review", "approve": "approved and expor
 
 class ReviewService:
     def __init__(self, db: Database, *, projects: Projects, specs: SpecService,
-                 exporter: Exporter, activity: ActivityLog) -> None:
+                 exporter: Exporter, activity: ActivityLog,
+                 prune: Callable[[str], Any] = lambda project_id: None) -> None:
         self.db = db
+        self.prune = prune  # removes a project's earlier renders once it is exported
         self.projects = projects
         self.specs = specs
         self.exporter = exporter
@@ -90,7 +93,16 @@ class ReviewService:
             fields: dict[str, Any] = {}
             if decision in ("approve", "reopen", "skip"):
                 fields = {"failed": 0, "last_error": None}
+            if decision == "skip" and row["state"] == "rendering" and conn.execute(
+                    "SELECT 1 FROM jobs WHERE project_id = ? AND state IN ('queued', "
+                    "'running')", (proj["id"],)).fetchone():
+                raise FvsError(ErrorCode.WRONG_STATE,
+                               f"Project #{proj['number']} is rendering right now.",
+                               "Cancel its job with fvs_job_cancel first, or wait for it.")
+            if decision == "reopen" and row["state"] == "skipped":
+                fields["state"] = resume_state(row)
             state = self.projects.advance(conn, row, decision, fields=fields)
+            state = fields.get("state", state)
             conn.execute(
                 "INSERT INTO reviews (project_id, at, decision, note, by, qa_override, "
                 "render_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -103,6 +115,7 @@ class ReviewService:
             line += f": “{note}”"
         if export is not None:
             line += f" ({export.name})"
+            self.prune(proj["id"])
         self.activity.add(line + ".", source=by, project_id=proj["id"],
                           tool="fvs_project_review" if by == "claude" else None)
         out = {"project": proj["number"], "state": state, "state_label": STATE_LABELS[state]}

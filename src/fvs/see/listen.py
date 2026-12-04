@@ -3,7 +3,8 @@
 - Word differences: script and transcript are lower-cased and stripped of punctuation,
   then aligned with difflib into missing, extra and changed words. A sentence counts as
   missing when most of its words are. A changed word that sounds alike (a brand name
-  Whisper spells its own way) counts as heard.
+  Whisper spells its own way) counts as heard, numbers are compared by value ("five
+  forty" is "540"), and the phrases Whisper invents over a silent ending are set aside.
 - Loudness over time: momentary loudness (400 ms) per track from ``ebur128`` frame
   metadata, one FFmpeg run for all tracks, drawn as one 1024×300 chart.
 - Silences over 0.7 s (``silencedetect``), clipped samples, integrated loudness and
@@ -25,6 +26,7 @@ from PIL import Image, ImageDraw, ImageFont
 from fvs.compile.graph import Graph, f
 from fvs.errors import ErrorCode, FvsError
 from fvs.media.tools import run_tool
+from fvs.script.numbers import digits
 
 SILENCE_DB = -45
 SILENCE_MIN_S = 0.7
@@ -36,6 +38,12 @@ STEM_COLOURS = {"mix": (235, 235, 235), "voice": (255, 205, 60), "original": (90
 MISSING_SHARE = 0.6  # a sentence is "missing" when this share of its words is
 ALIKE_RATIO = 0.6  # a changed word this close in letters was heard, just spelled apart
 ALIKE_MAX_WORDS = 3  # ... when the change is at most this many script words
+# The same words said casually; Whisper writes what it hears.
+SAME_WORDS = {"wanna": "want to", "gonna": "going to", "gotta": "got to"}
+# What Whisper writes for silence after the last word; never part of a voiceover here.
+INVENTED_ENDINGS = frozenset({"thank you for watching", "thanks for watching", "thank you",
+                              "thank you very much", "bye", "bye bye", "go", "you"})
+_SOFT = re.compile(r"[aeiouyh]")
 
 _WORD = re.compile(r"[\w']+")
 _SILENCE_START = re.compile(r"silence_start:\s*(-?[0-9.]+)")
@@ -55,19 +63,36 @@ def sounds_alike(expected: str, heard: str) -> bool:
     el") is not a missing word: the letters stay close (0.67–0.96 on brand names),
     where a different phrase scores 0.2–0.4."""
     def letters(s: str) -> str:
-        return s.replace(" ", "").replace("q", "k")
+        return SAME_WORDS.get(s, s).replace(" ", "").replace("q", "k")
 
-    return difflib.SequenceMatcher(None, letters(expected),
-                                   letters(heard)).ratio() >= ALIKE_RATIO
+    def close(a: str, b: str) -> bool:
+        return difflib.SequenceMatcher(None, a, b).ratio() >= ALIKE_RATIO
+
+    a, b = letters(expected), letters(heard)
+    if close(a, b):
+        return True
+    # A name heard as other words keeps its consonants: "Belmaf" → "bell moth" is b-l-m-f
+    # against b-l-l-m-t. One shared consonant proves nothing, so both sides need two.
+    a, b = _SOFT.sub("", a), _SOFT.sub("", b)
+    return min(len(a), len(b)) >= 2 and close(a, b)
 
 
 def compare(sentences: list[str], heard: list[dict[str, Any]]) -> dict[str, Any]:
     """Align the script's sentences with the words Whisper heard (each with start/end)."""
-    script = [(w, i) for i, s in enumerate(sentences) for w in words_of(s)]
-    said = [(w, h) for h in heard for w in words_of(h["word"])]
-    sm = difflib.SequenceMatcher(None, [w for w, _ in script], [w for w, _ in said],
-                                 autojunk=False)
-    missing, extra, changed = [], [], []
+    # Each word as (as written, sentence or times); numbers are aligned by value.
+    script, script_key, said, said_key = [], [], [], []
+    for i, s in enumerate(sentences):
+        words = words_of(s)
+        for key, a, b in digits(words):
+            script.append((" ".join(words[a:b + 1]), i))
+            script_key.append(key)
+    each = [(w, h) for h in heard for w in words_of(h["word"])]
+    for key, a, b in digits([w for w, _ in each]):
+        said.append((" ".join(w for w, _ in each[a:b + 1]),
+                     {"start": each[a][1]["start"], "end": each[b][1]["end"]}))
+        said_key.append(key)
+    sm = difflib.SequenceMatcher(None, script_key, said_key, autojunk=False)
+    missing, extra, changed, invented = [], [], [], None
     missing_per_sentence = [0] * len(sentences)
     alike_words = 0
 
@@ -80,6 +105,9 @@ def compare(sentences: list[str], heard: list[dict[str, Any]]) -> dict[str, Any]
                 missing_per_sentence[s] += 1
             missing.append({"sentence": script[i1][1] + 1,
                             "words": " ".join(w for w, _ in script[i1:i2]), "near_s": at(j1)})
+        elif tag == "insert" and i1 == len(script) and \
+                " ".join(w for w, _ in said[j1:j2]) in INVENTED_ENDINGS:
+            invented = " ".join(w for w, _ in said[j1:j2])
         elif tag == "insert":
             extra.append({"words": " ".join(w for w, _ in said[j1:j2]),
                           "start": said[j1][1]["start"], "end": said[j2 - 1][1]["end"]})
@@ -98,7 +126,8 @@ def compare(sentences: list[str], heard: list[dict[str, Any]]) -> dict[str, Any]
             if n and m / n >= MISSING_SHARE]
     return {"match": round(matched / len(script), 3) if script else 1.0,
             "script_words": len(script), "heard_words": len(said),
-            "missing_sentences": gone, "missing": missing, "extra": extra, "changed": changed}
+            "missing_sentences": gone, "missing": missing, "extra": extra, "changed": changed,
+            "invented_ending": invented}
 
 
 # ---- loudness ---------------------------------------------------------------------------

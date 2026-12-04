@@ -1,4 +1,4 @@
-"""The ``fvs`` command: serve, stop, doctor, open, token, mcp."""
+"""The ``fvs`` command: serve, stop, clean, doctor, open, token, mcp."""
 
 from __future__ import annotations
 
@@ -166,6 +166,17 @@ def whisper_download() -> None:
         return
     typer.echo("Downloading the Whisper 'small' model from Hugging Face…")
     typer.echo(f"Installed: {w.download()}")
+
+
+@app.command()
+def clean() -> None:
+    """Delete old render versions that no video uses any more; exported videos, the
+    current render of every project and the source clips are never touched."""
+    from fvs.core import Core
+
+    core = Core.open(configure_logs=False)
+    typer.echo(core.renders.prune()["summary"])
+    typer.echo(f"Workspace: {core.config.folders.expanded().workspace}")
 
 
 @app.command()

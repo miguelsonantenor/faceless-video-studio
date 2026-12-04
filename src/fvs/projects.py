@@ -40,16 +40,20 @@ TRANSITIONS: dict[str, dict[str, str]] = {
     "spec_saved": {s: "planned" for s in _WORKING[1:]},
     "render_started": {"planned": "rendering", "rendering": "rendering"},  # retry after a fail
     "render_done": {"rendering": "claude_check"},
+    "render_cancelled": {"rendering": "planned"},
     "ready": {"claude_check": "in_review"},
     "approve": {"in_review": "exported"},
     "reject": {"in_review": "changes_requested"},
-    "skip": {"new": "skipped"},
+    # Skip from any state before Exported; reopening a skipped project puts it back
+    # where its saved work allows (see ``resume_state``).
+    "skip": {s: "skipped" for s in ("new", *_WORKING)},
     "reopen": {"skipped": "new", "exported": "planned"},
 }
 
 EVENT_WORDS = {"script_saved": "save a script", "voiceover_made": "make a voiceover",
                "spec_saved": "save an Edit Spec", "render_started": "start a render",
-               "render_done": "finish a render", "ready": "mark it ready",
+               "render_done": "finish a render", "render_cancelled": "cancel a render",
+               "ready": "mark it ready",
                "approve": "approve it", "reject": "reject it", "skip": "skip it",
                "reopen": "reopen it"}
 
@@ -77,6 +81,16 @@ def next_state(project: dict[str, Any], event: str) -> str:
     raise FvsError(ErrorCode.WRONG_STATE,
                    f"Project {ref} is {STATE_LABELS[state]}, so you cannot "
                    f"{EVENT_WORDS[event]} now.", fix)
+
+
+def resume_state(row: dict[str, Any]) -> str:
+    """Where a reopened skipped project continues: as far as its saved work goes."""
+    voiced = row["voiceover_id"] and "voiceover" not in json.loads(row["stale_flags"])
+    if voiced and row["spec_v"]:
+        return "planned"
+    if voiced:
+        return "voiced"
+    return "scripted" if row["script_v"] else "new"
 
 
 def project_public(row: dict[str, Any]) -> dict[str, Any]:

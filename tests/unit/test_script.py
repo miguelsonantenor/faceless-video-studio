@@ -10,7 +10,8 @@ import pytest
 from fvs.core import Core
 from fvs.errors import ErrorCode, FvsError
 from fvs.projects import next_state, slugify
-from tests.conftest import add_clip, make_project
+from fvs.script.numbers import digits, say, spoken_units
+from tests.conftest import add_clip, make_project, voiced_project
 
 SCRIPT = ("The volcano makes its own *lightning*.\n"
           "It happens {1,000|one thousand} times a year. [pause 0.6]\n"
@@ -141,7 +142,9 @@ def test_lifecycle_table_matches_the_diagram() -> None:
     assert go("changes_requested", "script_saved") == "scripted"
     assert go("exported", "reopen") == "planned"
     assert go("skipped", "reopen") == "new"
-    for state, event in [("scripted", "skip"), ("new", "voiceover_made"),
+    assert go("rendering", "render_cancelled") == "planned"
+    assert {go(s, "skip") for s in ("new", "scripted", "rendering", "in_review")} == {"skipped"}
+    for state, event in [("exported", "skip"), ("new", "voiceover_made"),
                          ("scripted", "spec_saved"), ("exported", "spec_saved")]:
         with pytest.raises(FvsError):
             go(state, event)
@@ -151,3 +154,50 @@ def test_unknown_project_is_not_found(core: Core) -> None:
     with pytest.raises(FvsError) as info:
         core.scripts.save(9, voiceover=SCRIPT)
     assert info.value.code == ErrorCode.NOT_FOUND
+
+
+def test_a_field_left_out_of_a_new_version_is_kept(core: Core) -> None:
+    """A re-save with only new words must not lose the banner, caption and hashtags."""
+    p = make_project(core)
+    core.scripts.save(p["number"], voiceover=SCRIPT, hook="Volcano lightning!!",
+                      post_caption="Wow", hashtags=["#volcano"], notes="first try")
+    r = core.scripts.save(p["number"], voiceover=SCRIPT + "\nOne more.")
+    assert (r["version"], r["hook"], r["post_caption"], r["hashtags"], r["notes"]) == \
+        (2, "Volcano lightning!!", "Wow", ["#volcano"], "first try")
+    assert not any("No hook" in w for w in r["warnings"])
+    cleared = core.scripts.save(p["number"], voiceover=SCRIPT, hook="", hashtags=[])
+    assert (cleared["hook"], cleared["hashtags"], cleared["post_caption"]) == (None, [], "Wow")
+
+
+def test_numbers_as_spoken() -> None:
+    assert (say(540), say(21), say(1999)) == (
+        "five hundred forty", "twenty one", "one thousand nine hundred ninety nine")
+    assert spoken_units("9 to 10 hours.") == len("nine to ten hours.")
+
+    def read(text: str) -> str:
+        return " ".join(w for w, _, _ in digits(text.split()))
+
+    for said, written in [("five forty", "540"), ("five hundred and forty two", "542"),
+                          ("nine pm", "9pm"), ("one thousand", "1 000"),
+                          ("twenty twenty six", "2026"), ("two twelve", "212"),
+                          ("five thousand three hundred", "5300")]:
+        assert read(said) == read(written), said
+    assert read("ten to twelve hours, the one and only") == "10 to 12 hours the 1 and only"
+    assert digits("up to five forty".split())[-1] == ("540", 2, 3)
+
+
+def test_the_estimate_learns_the_pace_of_the_voice(core: Core) -> None:
+    """Three voiceovers of 4.4 s for 53 spoken units: later scripts use that pace."""
+    first = voiced_project(core, [add_clip(core)])
+    assert core.scripts.pace("narrator") is None  # one voiceover is too few to go by
+    with core.db.connect() as conn:
+        for k in (2, 3):
+            conn.execute(
+                "INSERT INTO voiceovers (id, project_id, script_version, voice_alias, "
+                "audio_path, timings_path, duration_s, created_at) VALUES (?, ?, 1, "
+                "'narrator', '', '', 4.4, ?)", (f"vo{k}", first["id"], f"2026-01-0{k}"))
+    pace = core.scripts.pace("narrator")
+    assert pace == pytest.approx(4.4 / 53, abs=1e-6)
+    p = make_project(core)
+    r = core.scripts.save(p["number"], voiceover="It lasts 9 to 10 hours.")
+    assert r["est_seconds"] == round(len("It lasts nine to ten hours.") * pace, 1)

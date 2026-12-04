@@ -149,7 +149,7 @@ class Core:
         exporter = Exporter(projects=projects, scripts=scripts, specs=specs, voice=voice,
                             output=folders.output)
         reviews = ReviewService(db, projects=projects, specs=specs, exporter=exporter,
-                                activity=activity)
+                                activity=activity, prune=renders.prune)
         renders.on_passed = reviews.export_passed
         batches = BatchService(db, projects=projects, voice=voice, planner=planner,
                                specs=specs, renders=renders, jobs=jobs, budget=budget,

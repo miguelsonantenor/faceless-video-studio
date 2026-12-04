@@ -178,3 +178,26 @@ def test_sheets_stay_within_1024_and_the_safe_zone_is_drawn() -> None:
     top = 108 * 512 / 1920
     assert SAFE_COLOUR in {marked.getpixel((144, y)) for y in range(int(top) - 1, int(top) + 2)}
     assert marked.getpixel((144, 256)) == (0, 0, 0)  # only the outline
+
+
+def test_numbers_are_compared_by_value() -> None:
+    d = ears.compare(["It gives rouge five forty vibes.", "Six to ten hours at 9pm."],
+                     _heard("It gives rouge 540 vibes. 6 to 10 hours at nine p.m."))
+    assert d["match"] == 1.0 and d["missing"] == [] and d["script_words"] == 12
+
+
+def test_a_name_heard_as_other_words_counts_as_heard() -> None:
+    """Made-up names, heard the way Whisper hears real ones; casual speech too."""
+    d = ears.compare(["Belmaf Club de Noor is here.", "You want to try it."],
+                     _heard("Bell moth Club dinwor is here. You wanna try it."))
+    assert d["match"] == 1.0
+    assert [(c["expected"], c["sounds_alike"]) for c in d["changed"]] == [
+        ("belmaf", True), ("de noor", True), ("want to", True)]
+    assert not ears.sounds_alike("cart", "sky") and not ears.sounds_alike("a", "the")
+
+
+def test_words_invented_over_the_silent_ending_are_set_aside() -> None:
+    d = ears.compare(["Grab yours."], _heard("Grab yours. Thank you for watching."))
+    assert (d["extra"], d["invented_ending"], d["match"]) == ([], "thank you for watching", 1.0)
+    real = ears.compare(["Grab yours."], _heard("Grab yours. And one more thing."))
+    assert real["extra"][0]["words"] == "and one more thing" and real["invented_ending"] is None

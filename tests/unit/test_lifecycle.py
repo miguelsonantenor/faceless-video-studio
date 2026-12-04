@@ -103,6 +103,66 @@ def test_the_creator_approves_all_that_passed(core: Core) -> None:
     assert _reviews(core, passed["id"])[-1]["by"] == "creator"
 
 
+def test_reopening_a_skipped_project_resumes_where_its_work_stopped(core: Core) -> None:
+    scripted = make_project(core)
+    core.scripts.save(scripted["number"], voiceover="One line.")
+    planned = _rendered(core)
+    for proj, back in ((scripted, "scripted"), (planned, "planned")):
+        assert core.reviews.decide([proj["number"]], "skip")["items"][0]["state"] == "skipped"
+        assert core.reviews.decide([proj["number"]], "reopen")["items"][0]["state"] == back
+
+
+def _with_file(core: Core, proj: dict, tmp_path: Path) -> Path:
+    """Give the project's render a real file, as ``_rendered`` only writes the row."""
+    path = tmp_path / f"{proj['render_id']}.mp4"
+    path.write_bytes(b"x" * 10)
+    with core.db.connect() as conn:
+        conn.execute("UPDATE renders SET path = ? WHERE id = ?", (str(path), proj["render_id"]))
+    return path
+
+
+def test_rendering_a_spec_it_already_has_a_render_of_moves_on(core: Core,
+                                                              tmp_path: Path) -> None:
+    """A reopened export still points at its render; rendering must not leave it Planned."""
+    proj = _rendered(core)
+    _with_file(core, proj, tmp_path)
+    with core.db.connect() as conn:
+        conn.execute("UPDATE projects SET state = 'planned' WHERE id = ?", (proj["id"],))
+    out = core.renders.start([proj["number"]])
+    assert out["items"][0]["status"] == "reused"
+    assert core.projects.get_row(proj["id"])["state"] == "claude_check"
+
+
+def test_a_cancelled_render_gives_the_project_back(core: Core) -> None:  # no workers
+    n = add_clip(core)
+    proj = voiced_project(core, [n])
+    core.specs.save(proj["number"], spec={"timeline": {"segments": [
+        {"clip": n, "in": 0, "cue": {"until": "end"}}]}})
+    job = core.renders.start([proj["number"]])["items"][0]["job_id"]
+    assert core.projects.get_row(proj["id"])["state"] == "rendering"
+    with pytest.raises(FvsError) as e:
+        core.reviews.decide([proj["number"]], "skip")
+    assert "fvs_job_cancel" in e.value.fix
+    assert core.jobs.cancel(job)["state"] == "cancelled"
+    assert core.projects.get_row(proj["id"])["state"] == "planned"
+    assert core.reviews.decide([proj["number"]], "skip")["items"][0]["state"] == "skipped"
+
+
+def test_prune_removes_only_renders_no_project_uses(core: Core, tmp_path: Path) -> None:
+    proj = _rendered(core)
+    current = _with_file(core, proj, tmp_path)
+    old = tmp_path / "old.mp4"
+    old.write_bytes(b"x" * 40)
+    old.with_suffix(".jpg").write_bytes(b"x" * 2)
+    with core.db.connect() as conn:
+        conn.execute("INSERT INTO renders (id, project_id, spec_hash, path, created_at) "
+                     "VALUES ('old', ?, 'h-old', ?, ?)", (proj["id"], str(old), now_iso()))
+    out = core.renders.prune(proj["id"])
+    assert (out["renders"], out["bytes"]) == (1, 42) and "1 old render" in out["summary"]
+    assert current.exists() and not old.exists() and not old.with_suffix(".jpg").exists()
+    assert core.renders.prune()["renders"] == 0
+
+
 def test_skip_and_reopen(core: Core) -> None:
     p = make_project(core)
     assert core.reviews.decide([p["number"]], "skip")["items"][0]["state"] == "skipped"

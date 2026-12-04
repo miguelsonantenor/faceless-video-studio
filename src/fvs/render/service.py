@@ -96,7 +96,8 @@ class RenderService:
         self.fonts_dir = fonts_dir
         # Set by the core to the review service's export_passed (it is made later).
         self.on_passed: Callable[[int], dict[str, Any]] | None = None
-        jobs.register("render", self.run_job)
+        jobs.register("render", self.run_job,
+                      on_cancel=lambda job: self.release([job["project_id"]]))
 
     # ---- starting --------------------------------------------------------------------
 
@@ -142,7 +143,9 @@ class RenderService:
         """Point the project at an earlier render of the same spec (RND-5)."""
         with self.db.transaction() as conn:
             row = self.projects.get_row(proj["id"], conn)
-            if row["render_id"] != existing["id"] and row["state"] == "planned":
+            # Also when the project already points at this render (a spec restored or
+            # edited back, a reopened export): it still has to leave Planned.
+            if row["state"] in ("planned", "rendering"):
                 self.projects.advance(conn, row, "render_started")
                 row = self.projects.get_row(proj["id"], conn)
                 self.projects.advance(conn, row, "render_done",
@@ -150,6 +153,37 @@ class RenderService:
                                       stale_remove=("render",))
         return {"project": proj["number"], "status": "reused", "render_id": existing["id"],
                 "path": existing["path"]}
+
+    def release(self, project_ids: list[str | None]) -> None:
+        """After a cancelled render: back to Planned, unless another render is under way."""
+        with self.db.transaction() as conn:
+            for pid in filter(None, project_ids):
+                row = self.projects.get_row(pid, conn)
+                busy = conn.execute(
+                    "SELECT 1 FROM jobs WHERE project_id = ? AND kind = 'render' AND state "
+                    "IN ('queued', 'running')", (pid,)).fetchone()
+                if row["state"] == "rendering" and busy is None:
+                    self.projects.advance(conn, row, "render_cancelled")
+
+    def prune(self, project_id: str | None = None) -> dict[str, Any]:
+        """Delete the renders no project uses any more: earlier versions, which pile up
+        at over 100 MB each. A render can always be made again from its Edit Spec."""
+        one = " AND p.id = ?" if project_id else ""
+        with self.db.transaction() as conn:
+            rows = conn.execute(
+                "SELECT r.id, r.path FROM renders r JOIN projects p ON p.id = r.project_id "
+                "WHERE r.id IS NOT p.render_id" + one,
+                (project_id,) if project_id else ()).fetchall()
+            conn.executemany("DELETE FROM renders WHERE id = ?", [(r["id"],) for r in rows])
+        freed = 0
+        for r in rows:
+            for f in (Path(r["path"]), Path(r["path"]).with_suffix(".jpg")):
+                if f.is_file():
+                    freed += f.stat().st_size
+                    f.unlink()
+        return {"renders": len(rows), "bytes": freed,
+                "summary": f"Removed {len(rows)} old render(s), freeing "
+                           f"{freed / 1e9:.2f} GB."}
 
     def render_in(self, parent: JobContext, ref: int | str, *, start: float,
                   end: float) -> dict[str, Any]:
