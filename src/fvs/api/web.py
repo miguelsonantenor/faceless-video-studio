@@ -33,6 +33,7 @@ from fvs.logs import register_secret
 from fvs.mcp.tools import ProjectGetArgs, project_get
 from fvs.projects import STATE_LABELS, project_public
 from fvs.see.stills import STILL_H, STILL_W
+from fvs.storage import clean, usage
 from fvs.voice.elevenlabs import verify_key
 
 CLAUDE_SEEN_S = 300  # "Claude connected" when it called a tool in the last 5 minutes
@@ -126,7 +127,7 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
         def build() -> dict[str, Any]:
             with core.db.connect() as conn:
                 sql = "SELECT * FROM projects" + (" WHERE state = ?" if state else "") + \
-                    " ORDER BY updated_at DESC LIMIT 200"
+                    " ORDER BY updated_at DESC LIMIT 500"
                 rows = [dict(r) for r in conn.execute(sql, (state,) if state else ())]
                 clips = {}
                 for r in conn.execute(
@@ -144,7 +145,9 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
                 render = renders.get(r["render_id"]) if r["render_id"] else None
                 qa = json.loads(render["qa_report"]) if render and render["qa_report"] \
                     else None
-                script = core.scripts.current(r) if r["script_v"] else None
+                # Only these two states show the script, so only they read it.
+                shows_script = r["script_v"] and r["state"] in ("scripted", "voiced")
+                script = core.scripts.current(r) if shows_script else None
                 items.append({
                     **project_public(r), "clips": clips.get(r["id"], []),
                     "where": where_it_stands(r, job=jobs.get(r["id"]), qa=qa,
@@ -184,6 +187,18 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
             return data
 
         return await run(build)
+
+    @app.delete("/api/projects/{ref}")
+    async def delete_project(ref: str) -> dict[str, Any]:
+        return await run(core.projects.delete, ref)
+
+    @app.get("/api/storage")
+    async def storage() -> dict[str, Any]:
+        return await run(usage, core)
+
+    @app.post("/api/storage/clean")
+    async def storage_clean() -> dict[str, Any]:
+        return await run(clean, core)
 
     @app.post("/api/projects/{ref}/restore")
     async def restore(ref: str, data: Annotated[dict[str, Any], Body()]) -> dict[str, Any]:
@@ -332,7 +347,7 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
         these names are accepted, never a path."""
         folders = core.config.folders.expanded()
         named = {"input": folders.input, "output": folders.output,
-                 "inspiration": folders.inspiration}
+                 "inspiration": folders.inspiration, "workspace": folders.workspace}
         if data.get("project") is not None:
             proj = core.projects.get_row(data["project"])
             path = core.exporter.latest(proj)

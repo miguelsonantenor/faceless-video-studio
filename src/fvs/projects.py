@@ -9,7 +9,9 @@ no longer match the current script or spec ("voiceover", "render").
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import sqlite3
 import unicodedata
 import uuid
@@ -93,6 +95,18 @@ def resume_state(row: dict[str, Any]) -> str:
     return "scripted" if row["script_v"] else "new"
 
 
+def folder_bytes(path: Path) -> int:
+    """The size of everything under ``path`` (0 when it is not there)."""
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass  # removed while we were counting
+    return total
+
+
 def project_public(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"], "number": row["number"], "title": row["title"],
@@ -117,6 +131,24 @@ class Projects:
     def folder(self, project: dict[str, Any]) -> Path:
         """``workspace/projects/<NN>-<slug>`` (DS 6.2)."""
         return self.workspace / "projects" / f"{project['number']:02d}-{project['slug']}"
+
+    def delete(self, ref: int | str, *, source: Source = "creator") -> dict[str, Any]:
+        """Remove a project for good: its scripts, voiceover, edits and renders. A video
+        already exported stays in the output folder; the clips are never touched."""
+        proj = self.get_row(ref)
+        with self.db.transaction() as conn:
+            if conn.execute("SELECT 1 FROM jobs WHERE project_id = ? AND state IN "
+                            "('queued', 'running')", (proj["id"],)).fetchone():
+                raise FvsError(ErrorCode.WRONG_STATE,
+                               f"Project #{proj['number']} has work running.",
+                               "Wait for it to finish, or cancel its job first.")
+            conn.execute("DELETE FROM projects WHERE id = ?", (proj["id"],))
+        freed = folder_bytes(self.folder(proj))
+        shutil.rmtree(self.folder(proj), ignore_errors=True)
+        summary = (f"Deleted project #{proj['number']} “{proj['title']}”, freeing "
+                   f"{freed / 1e6:.0f} MB.")
+        self.activity.add(summary, source=source)
+        return {"project": proj["number"], "bytes": freed, "summary": summary}
 
     def create(self, *, clips: list[int | str], title: str | None = None,
                series: str | None = None, part: int | None = None,

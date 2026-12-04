@@ -1,7 +1,8 @@
 // What is happening: counts by state, every project, Claude's activity, running jobs,
 // and what needs the creator (REV-1, REV-2, REV-5).
+import { useState, type MouseEvent } from "react";
 import { useLive, WITH_PROGRESS, type Overview, type ProjectRow, type State } from "../api";
-import { clock, day, ErrorNote, Link, n, OpenFolder, StateChip } from "../ui";
+import { clock, day, ErrorNote, Link, n, navigate, OpenFolder, StateChip } from "../ui";
 
 const TONE: Partial<Record<State, string>> = {
   rendering: "blue", claude_check: "blue", in_review: "amber", changes_requested: "amber",
@@ -10,7 +11,21 @@ const TONE: Partial<Record<State, string>> = {
 
 export function Dashboard({ overview }: { overview: Overview | null }) {
   const { data, error } = useLive<{ items: ProjectRow[] }>("/api/projects", WITH_PROGRESS);
+  const [filter, setFilter] = useState<State | null>(null);
+  const [query, setQuery] = useState("");
   const rows = data?.items ?? [];
+  const words = query.trim().toLowerCase();
+  const shown = rows.filter((r) => (!filter || r.state === filter) && (!words
+    || `#${r.number} ${r.title} ${r.clips.join(" ")}`.toLowerCase().includes(words)));
+  const narrowed = filter !== null || words !== "";
+  const showAll = () => { setFilter(null); setQuery(""); };
+  // The whole row opens the project; its link stays the way in for the keyboard.
+  const openRow = (e: MouseEvent, number: number) => {
+    if ((e.target as HTMLElement).closest("a, button") || window.getSelection()?.toString()) {
+      return;
+    }
+    navigate(`/projects/${number}`);
+  };
   const byId = new Map(rows.map((r) => [r.id, r]));
   const attention = rows.filter((r) => r.failed || r.state === "changes_requested");
   const total = overview ? Object.values(overview.counts).reduce((a, b) => a + b, 0) : 0;
@@ -20,10 +35,11 @@ export function Dashboard({ overview }: { overview: Overview | null }) {
       <div className="head">
         <div className="stack-s">
           <span className="muted small">
-            {overview?.activity[0] ? `Last change ${clock(overview.activity[0].at)}, `
-              + `${day(overview.activity[0].at)}` : "Nothing has happened yet"}
+            {!overview ? "Loading…" : overview.activity[0]
+              ? `Last change ${clock(overview.activity[0].at)}, ${day(overview.activity[0].at)}`
+              : "Nothing has happened yet"}
           </span>
-          <h1>All projects · {total}</h1>
+          <h1>All projects{overview ? ` · ${total}` : ""}</h1>
           <div className="buttons">
             <OpenFolder folder="input">Open input folder</OpenFolder>
             <OpenFolder folder="output">Open output folder</OpenFolder>
@@ -33,12 +49,14 @@ export function Dashboard({ overview }: { overview: Overview | null }) {
       </div>
 
       {overview && (
-        <section className="counters" aria-label="Projects by state">
+        <section className="counters" aria-label="Show only the projects in one state">
           {(Object.keys(overview.labels) as State[]).map((s) => (
-            <div key={s} className={`counter ${TONE[s] ?? ""}`}>
+            <button key={s} type="button" className={`counter ${TONE[s] ?? ""}`}
+              aria-pressed={filter === s} disabled={overview.counts[s] === 0 && filter !== s}
+              onClick={() => setFilter(filter === s ? null : s)}>
               <b className="num">{overview.counts[s]}</b>
               <span>{overview.labels[s]}</span>
-            </div>
+            </button>
           ))}
         </section>
       )}
@@ -47,15 +65,31 @@ export function Dashboard({ overview }: { overview: Overview | null }) {
         <section className="card flush" style={{ flex: "1 1 560px", minWidth: 0 }}>
           <div className="card-head">
             <h2>Projects</h2>
-            <span className="muted small">
-              {rows.length ? `Showing ${rows.length} · latest activity first` : ""}
-            </span>
+            <div className="tools">
+              <span className="muted small" role="status">
+                {!rows.length ? "" : narrowed ? `${shown.length} of ${rows.length}`
+                  : `${rows.length} · latest activity first`}
+              </span>
+              {narrowed && <button type="button" className="quiet" onClick={showAll}>
+                Show all</button>}
+              <input type="search" className="search" value={query} placeholder="Search projects"
+                aria-label="Search projects by title, clip or number"
+                onChange={(e) => setQuery(e.target.value)} />
+            </div>
           </div>
           <ErrorNote error={error} />
-          {data && rows.length === 0 ? (
+          {!data && !error ? (
+            <p className="muted" style={{ padding: "16px 20px" }}>Loading projects…</p>
+          ) : data && rows.length === 0 ? (
             <p className="muted" style={{ padding: "16px 20px" }}>
               No projects yet. Put clips in the input folder and ask Claude to make videos
               from them.
+            </p>
+          ) : shown.length === 0 ? (
+            <p className="muted" style={{ padding: "16px 20px" }}>
+              No project matches{words ? ` “${query.trim()}”` : ""}
+              {filter && overview ? ` in ${overview.labels[filter]}` : ""}.{" "}
+              <button type="button" className="quiet" onClick={showAll}>Show all</button>
             </p>
           ) : (
             <div className="scroll-x">
@@ -65,8 +99,8 @@ export function Dashboard({ overview }: { overview: Overview | null }) {
                     <th scope="col">Where it stands</th><th scope="col">Length</th></tr>
                 </thead>
                 <tbody>
-                  {rows.map((r) => (
-                    <tr key={r.id}>
+                  {shown.map((r) => (
+                    <tr key={r.id} className="link-row" onClick={(e) => openRow(e, r.number)}>
                       <td className="num">#{r.number}</td>
                       <td>
                         <Link to={`/projects/${r.number}`} className="title">{r.title}</Link>

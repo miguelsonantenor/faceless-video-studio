@@ -2,8 +2,8 @@
 // quality checks, script versions, voice and edit, and the decision (REV-2, REV-3, PRJ-5).
 import { useCallback, useState } from "react";
 import { api, ApiError, useLive, WITH_PROGRESS, type ProjectDetail, type SettingsPayload } from "../api";
-import { Checks, clock, day, ErrorNote, Link, n, OpenFolder, Player, secs, StateChip,
-  Toast } from "../ui";
+import { Checks, clock, Confirm, day, ErrorNote, Link, n, navigate, OpenFolder, Player, secs,
+  StateChip, Toast } from "../ui";
 import { decide, type Decision } from "./decide";
 
 export function Project({ ref_ }: { ref_: string }) {
@@ -73,6 +73,7 @@ export function Project({ ref_ }: { ref_: string }) {
                 {j.kind} log ({j.state})</a>
             ))}
           </div>
+          <DeleteProject detail={data} />
         </div>
 
         <div className="stack" style={{ flex: "1 1 520px", minWidth: 0 }}>
@@ -96,6 +97,41 @@ export function Project({ ref_ }: { ref_: string }) {
       </div>
       <Toast text={toast} onDone={clearToast} />
     </main>
+  );
+}
+
+/** Removes the project from FVS after asking; an exported video stays where it is. */
+function DeleteProject({ detail }: { detail: ProjectDetail }) {
+  const p = detail.project;
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/api/projects/${p.number}`, { method: "DELETE" });
+      navigate("/");
+    } catch (e) {
+      setError(e as ApiError);
+      setBusy(false);
+      setOpen(false);
+    }
+  };
+  return (
+    <div className="stack-s">
+      <div><button type="button" className="quiet danger-text" onClick={() => setOpen(true)}>
+        Delete project…</button></div>
+      <ErrorNote error={error} />
+      <Confirm open={open} title={`Delete #${p.number} ${p.title}?`} action="Delete project"
+        busy={busy} onConfirm={run} onCancel={() => setOpen(false)}>
+        <p>Its scripts, voiceover, edits and renders are removed from FVS. This cannot be
+          undone.</p>
+        <p>{p.state === "exported" ? "The exported video stays in your output folder."
+          : "It has not been exported, so its video will be gone."} Your clip is not
+          touched.</p>
+      </Confirm>
+    </div>
   );
 }
 

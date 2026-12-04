@@ -2,7 +2,7 @@
 // export, video defaults and the system check. The key is never shown in full.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, ONCE, useLive, type Overview, type SettingsPayload } from "../api";
-import { day, ErrorNote, Mark, n, OpenFolder, Toast } from "../ui";
+import { Confirm, day, ErrorNote, Mark, n, OpenFolder, size, Toast } from "../ui";
 
 type Values = Record<string, string>;
 
@@ -27,6 +27,7 @@ export function Settings({ overview }: { overview: Overview | null }) {
           <ElevenLabs data={data} overview={overview} onSaved={saved} />
           <ConnectClaude data={data} onSaved={saved} />
           <Folders data={data} onSaved={saved} />
+          <Storage onSaved={saved} />
           <InspirationSets onSaved={saved} />
           <VideoDefaults data={data} onSaved={saved} />
           <Performance data={data} onSaved={saved} />
@@ -59,6 +60,86 @@ function useAction() {
 function copy(text: string, onSaved: (m: string) => void) {
   navigator.clipboard.writeText(text).then(() => onSaved("Copied."),
     () => onSaved("Could not copy; select the text and copy it by hand."));
+}
+
+// ---- Storage ------------------------------------------------------------------------------
+
+interface StorageData {
+  folders: { name: "workspace" | "output" | "input" | "inspiration"; path: string;
+    bytes: number }[];
+  old_renders: { count: number; bytes: number };
+  free_bytes: number;
+}
+
+const FOLDER_WORDS: Record<string, [string, string]> = {
+  workspace: ["FVS working files", "scripts, voiceovers and the current render of each video"],
+  output: ["Exported videos", "the finished videos; yours to keep, move or delete"],
+  input: ["Your clips", "FVS never changes or deletes these"],
+  inspiration: ["Example videos", "the videos Claude studies for your style"],
+};
+
+/** Where the disk space goes, and the one thing FVS can free by itself: old renders. */
+function Storage({ onSaved }: { onSaved: (m: string) => void }) {
+  const { data, error, reload } = useLive<StorageData>("/api/storage", ONCE);
+  const [asking, setAsking] = useState(false);
+  const action = useAction();
+  const old = data?.old_renders;
+  const clean = () => action.run(async () => {
+    const r = await api<{ summary: string }>("/api/storage/clean", { method: "POST" });
+    onSaved(r.summary);
+    reload();
+  }).finally(() => setAsking(false));
+
+  return (
+    <section className="card pad-l" aria-labelledby="st-h">
+      <div className="section-head">
+        <h2 id="st-h">Storage</h2>
+        {data && <span className="muted small">{size(data.free_bytes)} free on this drive</span>}
+      </div>
+      <ErrorNote error={error} />
+      {!data ? <p className="muted small">Measuring…</p> : (
+        <>
+          <ul className="plain storage">
+            {data.folders.map((f) => (
+              <li key={f.name}>
+                <span>
+                  <b>{FOLDER_WORDS[f.name][0]}</b>
+                  <span className="muted small">{FOLDER_WORDS[f.name][1]}</span>
+                </span>
+                <b className="num">{size(f.bytes)}</b>
+                <OpenFolder folder={f.name}>Open</OpenFolder>
+              </li>
+            ))}
+          </ul>
+          <div className="divide">
+            <p className="small" style={{ margin: 0 }}>
+              {old && old.count > 0
+                ? `${old.count} old render${old.count === 1 ? "" : "s"} (${size(old.bytes)}) `
+                  + "can be removed: earlier versions of videos that were rendered again."
+                : "Nothing to free: FVS keeps only the current render of each video. Old "
+                  + "versions are removed when a video is exported."}
+            </p>
+            <div className="buttons">
+              <button type="button" className="primary" onClick={() => setAsking(true)}
+                disabled={!old || old.count === 0 || action.busy}>
+                {old && old.count > 0 ? `Free up ${size(old.bytes)}` : "Free up space"}</button>
+              <button type="button" onClick={reload}>Measure again</button>
+            </div>
+            <ErrorNote error={action.error} />
+            <p className="muted small" style={{ margin: 0 }}>To remove one video's working
+              files, open it from the Dashboard and choose Delete project.</p>
+          </div>
+          <Confirm open={asking} title="Remove old renders?" action="Remove old renders"
+            busy={action.busy} onConfirm={clean} onCancel={() => setAsking(false)}>
+            <p>{old ? `${old.count} earlier render${old.count === 1 ? "" : "s"} (${size(old.bytes)})`
+              : "Earlier renders"} will be deleted. Exported videos, your clips and the
+              current render of every project stay.</p>
+            <p>A removed version can be rendered again if you ever need it.</p>
+          </Confirm>
+        </>
+      )}
+    </section>
+  );
 }
 
 // ---- ElevenLabs ---------------------------------------------------------------------------
@@ -131,7 +212,7 @@ function ElevenLabs({ data, overview, onSaved }: { data: SettingsPayload;
               + (quota.resets_at ? ` · resets ${day(quota.resets_at)}` : "")
               : "Not available until a key works"}</span>
         </div>
-        <div><button disabled={budgetAction.busy}>Save budget</button>
+        <div><button className="primary" disabled={budgetAction.busy}>Save budget</button>
           <ErrorNote error={budgetAction.error} /></div>
       </form>
       <Voices onSaved={onSaved} />
@@ -366,7 +447,7 @@ function Folders({ data, onSaved }: { data: SettingsPayload; onSaved: (m: string
         Export a video as soon as it passes every check (one with a warning or a failed
         check still waits for your review)
       </label>
-      <div><button disabled={action.busy}>Save</button></div>
+      <div><button className="primary" disabled={action.busy}>Save</button></div>
       <ErrorNote error={action.error} />
     </form>
   );
@@ -520,7 +601,7 @@ function Limits({ data, onSaved }: { data: SettingsPayload; onSaved: (m: string)
           {num("performance.memory_limit_gb", "Most memory FVS may use (GB)", 2, 256)}
           {num("performance.rest_percent", "Pause after heavy work (% of its time)", 0, 200)}
         </div>
-        <button type="submit" disabled={action.busy}>Save limits</button>
+        <button type="submit" className="primary" disabled={action.busy}>Save limits</button>
       </fieldset>
       <ErrorNote error={action.error} />
     </form>

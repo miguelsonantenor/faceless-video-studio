@@ -9,7 +9,7 @@ import textwrap
 
 import pytest
 
-from fvs.limits import confine
+from fvs.limits import confine, fit_memory_gb, installed_memory_gb
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows job objects")
 
@@ -85,3 +85,10 @@ def test_caps_can_change_while_running() -> None:
 def test_confine_is_a_no_op_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
     assert confine(50, 8) is None
+
+
+def test_the_memory_cap_fits_the_computer() -> None:
+    """Half the RAM at most: a 4 or 8 GB laptop is not asked for the 8 GB default."""
+    assert [fit_memory_gb(8, ram) for ram in (3.9, 7.8, 15.9, 31.9)] == [2, 3, 7, 8]
+    assert fit_memory_gb(4, 63.9) == 4 and fit_memory_gb(8, None) == 8
+    assert (installed_memory_gb() or 0) > 1

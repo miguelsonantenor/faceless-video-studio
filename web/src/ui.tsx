@@ -1,5 +1,5 @@
 // Small shared pieces: navigation, chips, check marks, the player, formatting.
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { api, type ApiError, type Check, type State } from "./api";
 
 // ---- a minimal router (five screens do not need a library) ----------------------------
@@ -146,9 +146,35 @@ export function Toast({ text, onDone }: { text: string | null; onDone: () => voi
   return text ? <div className="toast" role="status">{text}</div> : null;
 }
 
+/** Asks before something that cannot be undone. Escape and Cancel both back out, and
+ * Cancel has the focus, so Enter never deletes by accident. */
+export function Confirm(props: { open: boolean; title: string; action: string;
+  busy?: boolean; onConfirm: () => void; onCancel: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (props.open && !d.open) d.showModal();
+    if (!props.open && d.open) d.close();
+  }, [props.open]);
+  return (
+    <dialog ref={ref} className="confirm" aria-labelledby="confirm-h"
+      onCancel={(e) => { e.preventDefault(); props.onCancel(); }}>
+      <h2 id="confirm-h">{props.title}</h2>
+      <div className="confirm-body">{props.children}</div>
+      <div className="buttons end">
+        <button type="button" autoFocus onClick={props.onCancel}>Cancel</button>
+        <button type="button" className="danger" disabled={props.busy}
+          onClick={props.onConfirm}>{props.busy ? "Working…" : props.action}</button>
+      </div>
+    </dialog>
+  );
+}
+
 /** Shows one of FVS's folders (or a project's export) in Explorer / Finder. */
 export function OpenFolder({ folder, project, children }: {
-  folder?: "input" | "output" | "inspiration"; project?: number; children: ReactNode }) {
+  folder?: "input" | "output" | "inspiration" | "workspace"; project?: number;
+  children: ReactNode }) {
   const [error, setError] = useState<ApiError | null>(null);
   const open = () => {
     setError(null);
@@ -181,4 +207,11 @@ export function secs(s: number) {
 
 export function n(value: number) {
   return value.toLocaleString();
+}
+
+/** A file size as people say it: 1.9 GB, 340 MB. */
+export function size(bytes: number) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(bytes >= 1e10 ? 0 : 1)} GB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  return bytes > 0 ? "under 1 MB" : "0 MB";
 }

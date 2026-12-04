@@ -234,3 +234,41 @@ def test_shutdown_needs_fvs_serve_and_then_stops_it(client: TestClient, core: Co
     wait_for(lambda: stopped == [True], timeout=3)  # after the answer has gone out
     assert client.get("/api/status").json()["pid"] > 0
     assert "FVS is stopping" in core.activity.recent(1)[0]["summary"]
+
+
+def test_storage_is_measured_and_old_renders_can_be_freed(client: TestClient, core: Core,
+                                                          tmp_path: Path) -> None:
+    proj = voiced_project(core, [add_clip(core)])
+    old = tmp_path / "old.mp4"
+    old.write_bytes(b"x" * 50)
+    with core.db.connect() as conn:
+        conn.execute("INSERT INTO renders (id, project_id, spec_hash, path, created_at) "
+                     "VALUES ('old', ?, 'h', ?, '2026-01-01')", (proj["id"], str(old)))
+    data = client.get("/api/storage").json()
+    assert data["old_renders"] == {"count": 1, "bytes": 50} and data["free_bytes"] > 0
+    assert [f["name"] for f in data["folders"]] == ["workspace", "output", "input",
+                                                    "inspiration"]
+    assert client.post("/api/storage/clean").json()["renders"] == 1
+    assert not old.exists() and client.get("/api/storage").json()["old_renders"]["count"] == 0
+
+
+def test_a_project_can_be_deleted_unless_it_is_working(client: TestClient, core: Core) -> None:
+    proj = voiced_project(core, [add_clip(core)])
+    folder = core.projects.folder(proj)
+    assert folder.is_dir()
+    with core.db.connect() as conn:
+        conn.execute("INSERT INTO jobs (id, kind, project_id, state, payload, created_at, "
+                     "updated_at) VALUES ('j1', 'render', ?, 'queued', '{}', 'now', 'now')",
+                     (proj["id"],))
+    busy = client.delete(f"/api/projects/{proj['number']}")
+    assert busy.status_code == 409 and "cancel" in busy.json()["fix"]
+    with core.db.connect() as conn:
+        conn.execute("DELETE FROM jobs")
+    done = client.delete(f"/api/projects/{proj['number']}").json()
+    assert done["project"] == proj["number"] and "Deleted project" in done["summary"]
+    assert not folder.exists()
+    with core.db.connect() as conn:
+        left = [conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                for t in ("projects", "script_versions", "sentences", "voiceovers")]
+    assert left == [0, 0, 0, 0]
+    assert client.get(f"/api/projects/{proj['number']}").status_code == 404

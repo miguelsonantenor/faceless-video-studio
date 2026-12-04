@@ -90,6 +90,7 @@ class Limits:
 
     def apply(self, cpu_percent: int, memory_gb: int) -> None:
         """Set the caps; callable again at any time (a settings change)."""
+        memory_gb = fit_memory_gb(memory_gb, installed_memory_gb())
         ext = _ExtendedLimits()
         ext.BasicLimitInformation.LimitFlags = (
             _LIMIT_KILL_ON_JOB_CLOSE | _LIMIT_PRIORITY_CLASS | _LIMIT_JOB_MEMORY)
@@ -114,6 +115,31 @@ class Limits:
         if not self.kernel32.SetInformationJobObject(self.handle, kind, ctypes.byref(info),
                                                      ctypes.sizeof(info)):
             raise OSError(ctypes.get_last_error(), "SetInformationJobObject failed")
+
+
+class _MemoryStatus(ctypes.Structure):
+    _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                *((name, ctypes.c_ulonglong) for name in (
+                    "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile",
+                    "ullTotalVirtual", "ullAvailVirtual", "ullAvailExtendedVirtual"))]
+
+
+def installed_memory_gb() -> float | None:
+    """The computer's RAM, or None where it cannot be read."""
+    if sys.platform != "win32":
+        return None
+    status = _MemoryStatus(dwLength=ctypes.sizeof(_MemoryStatus))
+    if not ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return status.ullTotalPhys / GB
+
+
+def fit_memory_gb(wanted_gb: int, installed_gb: float | None) -> int:
+    """The memory cap to apply: never more than half the computer's RAM (and at least
+    2 GB), so the default of 8 GB does not hand a small laptop's whole memory to FVS."""
+    if installed_gb is None:
+        return wanted_gb
+    return max(2, min(wanted_gb, int(installed_gb // 2)))
 
 
 def confine(cpu_percent: int, memory_gb: int) -> Limits | None:
