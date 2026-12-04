@@ -168,6 +168,14 @@ def whisper_download() -> None:
     typer.echo(f"Installed: {w.download()}")
 
 
+@app.command("whisper-worker", hidden=True)
+def whisper_worker(mode: str) -> None:
+    """The speech helper process of the built app (from source it is its own module)."""
+    from fvs.analyze.whisper_worker import main as worker
+
+    raise typer.Exit(worker([mode]))
+
+
 @app.command()
 def clean() -> None:
     """Delete old render versions that no video uses any more; exported videos, the
@@ -217,6 +225,11 @@ def mcp() -> None:
 
 
 def main() -> None:
+    # A Windows console or a log file may not be UTF-8; an arrow or an accent in a
+    # message must never stop FVS.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     app()
 
 

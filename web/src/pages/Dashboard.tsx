@@ -1,8 +1,12 @@
 // What is happening: counts by state, every project, Claude's activity, running jobs,
 // and what needs the creator (REV-1, REV-2, REV-5).
 import { useState, type MouseEvent } from "react";
-import { useLive, WITH_PROGRESS, type Overview, type ProjectRow, type State } from "../api";
-import { clock, day, ErrorNote, Link, n, navigate, OpenFolder, StateChip } from "../ui";
+import { ONCE, useLive, WITH_PROGRESS, type Overview, type ProjectRow, type State } from "../api";
+import { clock, day, ErrorNote, Link, Mark, n, navigate, OpenFolder, StateChip } from "../ui";
+
+interface Doctor {
+  checks: { name: string; status: "ok" | "warn" | "fail"; detail: string; fix: string | null }[];
+}
 
 const TONE: Partial<Record<State, string>> = {
   rendering: "blue", claude_check: "blue", in_review: "amber", changes_requested: "amber",
@@ -29,6 +33,10 @@ export function Dashboard({ overview }: { overview: Overview | null }) {
   const byId = new Map(rows.map((r) => [r.id, r]));
   const attention = rows.filter((r) => r.failed || r.state === "changes_requested");
   const total = overview ? Object.values(overview.counts).reduce((a, b) => a + b, 0) : 0;
+  // A new installation: show what is still missing before the first video.
+  const { data: doctor } = useLive<Doctor>(
+    overview && total === 0 ? "/api/doctor?online=false" : null, ONCE);
+  const todo = doctor?.checks.filter((c) => c.status !== "ok") ?? [];
 
   return (
     <main>
@@ -47,6 +55,23 @@ export function Dashboard({ overview }: { overview: Overview | null }) {
         </div>
         {overview && <BudgetCard overview={overview} />}
       </div>
+
+      {todo.length > 0 && (
+        <section className="card" aria-labelledby="setup-h">
+          <h2 id="setup-h">Finish setting up</h2>
+          <p>FVS needs these before it can make the first video.</p>
+          <ul className="checks">
+            {todo.map((c) => (
+              <li key={c.name}>
+                <Mark status={c.status} />
+                <span>{c.name}{c.fix && <span className="fix">{c.fix}</span>}</span>
+                <span>{c.detail}</span>
+              </li>
+            ))}
+          </ul>
+          <p style={{ margin: "12px 0 0" }}><Link to="/settings">Open Settings</Link></p>
+        </section>
+      )}
 
       {overview && (
         <section className="counters" aria-label="Show only the projects in one state">

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from fvs.activity import ActivityLog, Source
 from fvs.errors import ErrorCode, FvsError
 from fvs.events import EventBus
+from fvs.limits import installed_memory_gb
 from fvs.store import Database
 from fvs.timeutil import now_iso
 
@@ -285,8 +286,14 @@ class SettingsService:
         return new
 
 
-def effective_renders_at_once(settings: Settings) -> int:
+def effective_renders_at_once(settings: Settings, *, cpus: int | None = None,
+                              memory_gb: float | None = None) -> int:
+    """How many heavy jobs run side by side. Automatic means one, which suits most
+    computers: a render already uses every core and the graphics card. Only a large
+    machine (12 threads and about 16 GB or more) gets two."""
     n = settings.render.renders_at_once
     if n > 0:
         return n
-    return max(1, (os.cpu_count() or 2) // 2)
+    cpus = cpus or os.cpu_count() or 2
+    memory_gb = memory_gb if memory_gb is not None else installed_memory_gb() or 8
+    return 2 if cpus >= 12 and memory_gb >= 15 else 1

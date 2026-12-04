@@ -6,6 +6,7 @@
 const { app, BrowserWindow, Menu, dialog, session, shell } = require("electron");
 const { spawn, execFile } = require("node:child_process");
 const fs = require("node:fs");
+const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 
@@ -70,10 +71,44 @@ const origin = () => `http://${HOST}:${port()}`;
 
 // ---- the core ------------------------------------------------------------------------
 
-/** The `fvs` program: a saved choice, a `.venv` in a folder above this app, or the PATH. */
+/** Whether nothing is listening on `p` (so the core can). */
+function portIsFree(p) {
+  return new Promise((resolve) => {
+    const probe = net.createServer();
+    probe.once("error", () => resolve(false));
+    probe.once("listening", () => probe.close(() => resolve(true)));
+    probe.listen(p, HOST);
+  });
+}
+
+/** Move FVS to a port nobody uses, in its own config file, and return the port. */
+async function moveToFreePort() {
+  const free = await new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, HOST, () => {
+      const { port: found } = probe.address();
+      probe.close(() => resolve(found));
+    });
+  });
+  const file = path.join(fvsHome, "config.toml");
+  let text = "";
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch { /* first start: the core fills in the rest */ }
+  text = /^port\s*=/m.test(text) ? text.replace(/^port\s*=.*$/m, `port = ${free}`) : `port = ${free}
+${text}`;
+  fs.mkdirSync(fvsHome, { recursive: true });
+  fs.writeFileSync(file, text);
+  return free;
+}
+
+/** The `fvs` program: the one built into this app, a saved choice, a `.venv` in a folder
+ * above this app, or the PATH. */
 function findCore() {
   const exe = process.platform === "win32" ? "fvs.exe" : "fvs";
-  const candidates = [process.env.FVS_EXE, readSettings().fvsExe];
+  const candidates = [process.env.FVS_EXE, path.join(process.resourcesPath, "fvs", exe),
+    readSettings().fvsExe];
   let dir = app.isPackaged ? path.dirname(process.execPath) : __dirname;
   for (let i = 0; i < 6; i++) {
     candidates.push(path.join(dir, ".venv", process.platform === "win32" ? "Scripts" : "bin", exe));
@@ -124,9 +159,14 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function ensureCore() {
   let s = await status();
   if (s && !s.other) return null;
-  if (s && s.other) {
-    return `Another program is using port ${port()}. Close it, or change "port" in ` +
-      `${path.join(fvsHome, "config.toml")}.`;
+  // Another program has FVS's port (on a new computer the default may be taken): FVS
+  // moves to a free one. Claude finds it again through the same config file.
+  if ((s && s.other) || !(await portIsFree(port()))) {
+    try {
+      await moveToFreePort();
+    } catch (err) {
+      return `Port ${port()} is in use and no free port was found (${err.message}).`;
+    }
   }
   const exe = findCore() || (await chooseCore());
   if (!exe) return "The FVS core (fvs.exe) was not found.";

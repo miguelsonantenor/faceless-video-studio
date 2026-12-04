@@ -22,6 +22,7 @@ import httpx
 
 from fvs.config import Config
 from fvs.media.encoders import gpu_encoder
+from fvs.runtime import FROZEN, find_tool
 from fvs.voice.elevenlabs import SUBSCRIPTION_URL
 
 Status = Literal["ok", "warn", "fail"]
@@ -67,7 +68,7 @@ def _run(args: list[str]) -> subprocess.CompletedProcess[str] | None:
 
 
 def check_ffmpeg(ffmpeg: str = "ffmpeg") -> list[Check]:
-    path = shutil.which(ffmpeg)
+    path = find_tool(ffmpeg)
     if path is None:
         fix = ("Install FFmpeg 7 or newer (on Windows the gyan.dev 'full' build) and put its "
                "bin folder on the PATH.")
@@ -85,7 +86,7 @@ def check_ffmpeg(ffmpeg: str = "ffmpeg") -> list[Check]:
     else:
         checks.append(Check("FFmpeg", "ok", f"Version {m.group(1)}.{m.group(2)} at {path}"))
 
-    probe = shutil.which("ffprobe")
+    probe = find_tool("ffprobe")
     checks.append(Check("ffprobe", "ok", f"Found at {probe}") if probe else
                   Check("ffprobe", "fail", "Not found on the PATH",
                         "ffprobe ships with FFmpeg; put the same bin folder on the PATH."))
@@ -136,7 +137,8 @@ def check_whisper() -> Check:
     whisper = Whisper(fvs_home() / "models")
     if whisper.model_path() is None:
         return Check("Whisper model", "warn", f"The {MODEL_SIZE} model is not downloaded",
-                     "Run `fvs whisper-download` once (about 500 MB) to transcribe speech.")
+                     "Download it once (about 500 MB) with the button in Settings → System "
+                     "check, or run `fvs whisper-download`.")
     device = best_device()
     detail = f"Installed ({MODEL_SIZE}), runs on the {device.label}"
     if device is CPU and ctranslate2.get_cuda_device_count() > 0:
@@ -200,6 +202,8 @@ def check_claude_desktop() -> Check:
 
 
 def check_fvs_on_path() -> Check:
+    if FROZEN:
+        return Check("fvs command", "ok", f"Part of the FVS app ({sys.executable})")
     found = shutil.which("fvs")
     if found:
         return Check("fvs command", "ok", f"Found at {found}")

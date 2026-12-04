@@ -102,3 +102,15 @@ def test_unchanged_value_writes_nothing(core: Core) -> None:
     n = len(core.activity.recent(200))
     core.settings.update({"video.max_seconds": 60})
     assert len(core.activity.recent(200)) == n
+
+
+def test_automatic_means_one_job_at_a_time_except_on_a_large_computer(core: Core) -> None:
+    from fvs.settings import effective_renders_at_once
+
+    s = core.settings.get()
+    sizes = [(4, 8), (8, 16), (12, 8), (12, 16), (32, 64)]
+    got = [effective_renders_at_once(s, cpus=c, memory_gb=m) for c, m in sizes]
+    assert got == [1, 1, 1, 2, 2]
+    core.settings.update({"render.renders_at_once": 3})
+    assert effective_renders_at_once(core.settings.get(), cpus=4, memory_gb=8) == 3
+

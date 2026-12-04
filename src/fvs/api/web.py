@@ -32,6 +32,7 @@ from fvs.errors import ErrorCode, FvsError
 from fvs.logs import register_secret
 from fvs.mcp.tools import ProjectGetArgs, project_get
 from fvs.projects import STATE_LABELS, project_public
+from fvs.runtime import FROZEN, self_command
 from fvs.see.stills import STILL_H, STILL_W
 from fvs.storage import clean, usage
 from fvs.voice.elevenlabs import verify_key
@@ -283,10 +284,21 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
     # ---- connecting Claude -----------------------------------------------------------
 
     def desktop_entry() -> dict[str, Any]:
-        found = shutil.which("fvs")
-        if found:
+        if not FROZEN and shutil.which("fvs"):
             return {"command": "fvs", "args": ["mcp"]}
-        return {"command": sys.executable, "args": ["-m", "fvs", "mcp"]}
+        command, *args = self_command("mcp")  # the built app: its own fvs.exe, by path
+        return {"command": command, "args": args}
+
+    @app.post("/api/whisper/download")
+    async def whisper_download() -> dict[str, Any]:
+        """Fetch the speech model (about 500 MB), for the button in the system check."""
+        try:
+            path = await run(core.whisper.download)
+        except Exception as exc:  # noqa: BLE001 - a network failure, said plainly
+            raise FvsError(ErrorCode.INTERNAL, f"The speech model did not download: {exc}",
+                           "Check the internet connection and try again.") from exc
+        core.activity.add("Downloaded the speech model.", source="creator")
+        return {"installed": str(path)}
 
     @app.get("/api/claude-desktop")
     async def claude_desktop() -> dict[str, Any]:

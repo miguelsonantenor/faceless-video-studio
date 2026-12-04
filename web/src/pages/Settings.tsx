@@ -704,6 +704,11 @@ interface Doctor { status: string; checks: { name: string; status: "ok" | "warn"
 function SystemCheck() {
   const [online, setOnline] = useState(false);
   const { data, error, reload } = useLive<Doctor>(`/api/doctor?online=${online}`, ONCE);
+  const model = useAction();
+  const download = () => model.run(async () => {
+    await api("/api/whisper/download", { method: "POST" });
+    reload();
+  });
   return (
     <section className="card pad-l" aria-labelledby="sc-h">
       <div className="section-head">
@@ -712,6 +717,7 @@ function SystemCheck() {
           Run again, with the ElevenLabs test</button>
       </div>
       <ErrorNote error={error} />
+      <ErrorNote error={model.error} />
       {!data ? <p className="muted small">Checking…</p> : (
         <ul className="checks">
           {data.checks.map((c) => (
@@ -719,6 +725,12 @@ function SystemCheck() {
               <Mark status={c.status} />
               <span>{c.name}{c.status !== "ok" && c.fix && <span className="fix">{c.fix}</span>}</span>
               <span>{c.detail}</span>
+              {c.name === "Whisper model" && c.status === "warn" && (
+                <button type="button" className="primary" disabled={model.busy}
+                  onClick={download}>
+                  {model.busy ? "Downloading… this takes a few minutes" : "Download (500 MB)"}
+                </button>
+              )}
             </li>
           ))}
         </ul>

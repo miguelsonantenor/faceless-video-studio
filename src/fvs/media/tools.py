@@ -7,7 +7,6 @@ window is opened for the child process.
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 import sys
 import threading
@@ -19,6 +18,7 @@ from pathlib import Path
 
 from fvs.errors import ErrorCode, FvsError
 from fvs.jobs import JobCancelled
+from fvs.runtime import find_tool
 
 POLL_S = 0.2
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
@@ -37,11 +37,11 @@ class Result:
 
 @cache
 def tool_path(name: str) -> str:
-    found = shutil.which(name)
+    found = find_tool(name)
     if found is None:
         raise FvsError(
             ErrorCode.MEDIA_TOOL_MISSING,
-            f"{name} was not found on the PATH.",
+            f"{name} was not found.",
             "Install FFmpeg 7 or newer with ffprobe, put its bin folder on the PATH, "
             "and run `fvs doctor`.",
         )

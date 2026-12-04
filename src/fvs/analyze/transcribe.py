@@ -27,6 +27,7 @@ from fvs.errors import ErrorCode, FvsError
 from fvs.jobs import JobCancelled
 from fvs.logs import get_logger
 from fvs.media.audio import decode_pcm
+from fvs.runtime import FROZEN, self_command
 
 __all__ = ["CPU", "GPU", "MODEL_SIZE", "Device", "Whisper", "best_device"]
 
@@ -34,7 +35,9 @@ MODEL_SIZE = "small"
 MODEL_FOLDER = "models--Systran--faster-whisper-small"  # Hugging Face's cache layout
 IDLE_UNLOAD_S = 300.0
 SAMPLE_RATE = 16_000
-WORKER = [sys.executable, "-m", "fvs.analyze.whisper_worker"]
+# From source the helper is its own small module; in the built app it is ``fvs.exe``.
+WORKER = (self_command("whisper-worker") if FROZEN
+          else [sys.executable, "-m", "fvs.analyze.whisper_worker"])
 POLL_S = 0.2  # how often a running transcription checks for a cancel
 STOP_WAIT_S = 5.0
 PROBE_TIMEOUT_S = 120.0

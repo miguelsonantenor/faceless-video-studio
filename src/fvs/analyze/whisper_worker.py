@@ -79,7 +79,12 @@ def receive(stream: BinaryIO) -> dict[str, Any] | None:
 # ---- device and model ----------------------------------------------------------------
 
 def _cuda_dll_dirs() -> list[Path]:
-    """The ``bin`` folders of the nvidia-cublas-cu12 and nvidia-cudnn-cu12 wheels."""
+    """The ``bin`` folders of the nvidia-cublas-cu12 and nvidia-cudnn-cu12 wheels. The
+    built app ships without them (2 GB); a ``cuda`` folder beside ``fvs.exe`` holding the
+    same DLLs turns the GPU on there."""
+    if getattr(sys, "frozen", False):
+        local = Path(sys.executable).parent / "cuda"
+        return [local] if local.is_dir() else []
     try:
         import nvidia  # namespace package installed by the wheels
     except ImportError:
