@@ -1,0 +1,16 @@
+{
+  "name": "fvs-desktop",
+  "productName": "FVS",
+  "version": "0.1.0",
+  "description": "Faceless Video Studio as a Windows app: starts the local core and shows its web app.",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "package": "electron-packager . FVS --platform=win32 --arch=x64 --out=dist --overwrite --asar --icon=icon.ico --ignore=\"^/dist\" --ignore=\"^/make_icon.py\" --ignore=\"^/trim.js\" && node trim.js"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.6.1"
+  }
+}

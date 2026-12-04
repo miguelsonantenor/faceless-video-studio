@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'">
+<title>FVS</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; place-items: center; background: #F6F6F3; color: #1C1C1A;
+    font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+  }
+  main { width: min(520px, 86vw); text-align: center; }
+  img { width: 72px; height: 72px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 18px 0 6px; }
+  p { margin: 0; color: #5B5B55; }
+  .spinner {
+    width: 22px; height: 22px; margin: 22px auto 0; border-radius: 50%;
+    border: 3px solid #D9D9D2; border-top-color: #2B50E6; animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+  pre {
+    text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; margin: 16px 0 0;
+    padding: 12px 14px; border-radius: 10px; background: #fff; border: 1px solid #E3E3DC;
+    font: 13px/1.5 Consolas, monospace; color: #1C1C1A; max-height: 40vh; overflow: auto;
+  }
+  a.button {
+    display: inline-block; margin-top: 18px; padding: 10px 22px; border-radius: 10px;
+    background: #2B50E6; color: #fff; text-decoration: none; font-weight: 600;
+  }
+  a.button:focus-visible { outline: 3px solid #9DB0FF; outline-offset: 2px; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <img src="icon.png" alt="">
+  <div id="starting">
+    <h1>Starting FVS…</h1>
+    <p>The first start after a restart can take up to a minute.</p>
+    <div class="spinner" role="status" aria-label="Starting"></div>
+  </div>
+  <div id="failed" hidden>
+    <h1>FVS could not start</h1>
+    <p>Nothing was lost. Check the message below, then try again.</p>
+    <pre id="message"></pre>
+    <a class="button" href="fvs-retry://now">Try again</a>
+  </div>
+</main>
+<script>
+  const error = new URLSearchParams(location.search).get("error");
+  if (error) {
+    document.getElementById("starting").hidden = true;
+    document.getElementById("failed").hidden = false;
+    document.getElementById("message").textContent = error;
+  }
+</script>
+</body>
+</html>
