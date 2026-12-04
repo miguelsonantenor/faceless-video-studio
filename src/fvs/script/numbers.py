@@ -15,7 +15,7 @@ _VALUE = {w: n for n, w in enumerate(_ONES)} | {w: 10 * n for n, w in enumerate(
 _SCALE = {"hundred": 100, "thousand": 1000}
 _GROUPING = re.compile(r"(?<=\d),(?=\d{3})")
 _DIGITS = re.compile(r"\d+")
-_PIECE = re.compile(r"\d+|[^\W\d]+")
+_PIECE = re.compile(r"\d+|\D+")  # "9pm" is 9 and pm; "don't" stays one word
 
 
 def say(n: int) -> str:

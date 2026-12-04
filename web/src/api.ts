@@ -53,9 +53,13 @@ function flush() {
   now.forEach((l) => l());
 }
 
+const RECONNECT_MS = 3000;
+let watchingTab = false;
+
 function connect() {
   if (source) return;
-  source = new EventSource("/api/events");
+  const es = new EventSource("/api/events");
+  source = es;
   // Each screen reloads only for the events it shows, at most once a second, and not at
   // all while its tab is hidden: a render's progress must not turn into a stream of
   // requests (each of which used to ask ElevenLabs for the quota).
@@ -63,7 +67,21 @@ function connect() {
     listeners.forEach((on, l) => { if (on.has(type)) due.add(l); });
     if (due.size && timer === undefined) timer = window.setTimeout(flush, THROTTLE_MS);
   };
-  for (const type of WITH_PROGRESS) source.addEventListener(type, changed(type));
+  for (const type of WITH_PROGRESS) es.addEventListener(type, changed(type));
+  // The stream opened, the first time or again after the core restarted: whatever the
+  // screens hold may be an error from while it was away, so every one loads again.
+  es.onopen = () => {
+    listeners.forEach((_on, l) => due.add(l));
+    if (due.size && timer === undefined) timer = window.setTimeout(flush, THROTTLE_MS);
+  };
+  // The browser gives up on a stream the core refused; open a new one until it is back.
+  es.onerror = () => {
+    if (es.readyState !== EventSource.CLOSED || source !== es) return;
+    source = null;
+    window.setTimeout(connect, RECONNECT_MS);
+  };
+  if (watchingTab) return;
+  watchingTab = true;
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && due.size && timer === undefined) flush();
   });

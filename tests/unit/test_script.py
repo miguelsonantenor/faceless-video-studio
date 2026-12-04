@@ -182,7 +182,7 @@ def test_numbers_as_spoken() -> None:
                           ("twenty twenty six", "2026"), ("two twelve", "212"),
                           ("five thousand three hundred", "5300")]:
         assert read(said) == read(written), said
-    assert read("ten to twelve hours, the one and only") == "10 to 12 hours the 1 and only"
+    assert read("ten to twelve hours, the one and only") == "10 to 12 hours, the 1 and only"
     assert digits("up to five forty".split())[-1] == ("540", 2, 3)
 
 

@@ -201,3 +201,11 @@ def test_words_invented_over_the_silent_ending_are_set_aside() -> None:
     assert (d["extra"], d["invented_ending"], d["match"]) == ([], "thank you for watching", 1.0)
     real = ears.compare(["Grab yours."], _heard("Grab yours. And one more thing."))
     assert real["extra"][0]["words"] == "and one more thing" and real["invented_ending"] is None
+
+
+def test_a_word_with_an_apostrophe_stays_one_word() -> None:
+    d = ears.compare(["Delmont's Tundra White opens fresh."],
+                     _heard("Delmans Tundra White opens fresh."))
+    assert d["script_words"] == 5 and d["match"] == 1.0
+    assert d["changed"][0]["expected"] == "delmont's" and d["changed"][0]["sounds_alike"]
+
