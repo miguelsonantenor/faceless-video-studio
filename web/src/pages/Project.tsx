@@ -352,6 +352,7 @@ function VoiceAndEdit({ detail }: { detail: ProjectDetail }) {
           + " reused" : "—"}</dd></div>
         <div><dt>Template</dt><dd>{words(spec?.template ?? detail.project.template
           ?? undefined)}</dd></div>
+        <div><dt>Guideline</dt><dd>{detail.project.guideline ?? "—"}</dd></div>
         <div><dt>Reframe</dt><dd>{words(spec?.reframe?.mode)}</dd></div>
         <div><dt>Captions</dt><dd>{spec?.captions ? `${words(spec.captions.mode)}, ${
           words(spec.captions.position)}` : "—"}</dd></div>

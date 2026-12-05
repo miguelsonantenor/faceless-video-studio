@@ -178,12 +178,14 @@ def whisper_worker(mode: str) -> None:
 
 @app.command()
 def clean() -> None:
-    """Delete old render versions that no video uses any more; exported videos, the
-    current render of every project and the source clips are never touched."""
+    """Delete old render versions that no video uses any more and what deleted projects
+    left behind; exported videos, the current render of every project and the source
+    clips are never touched."""
     from fvs.core import Core
+    from fvs.storage import clean as free
 
     core = Core.open(configure_logs=False)
-    typer.echo(core.renders.prune()["summary"])
+    typer.echo(free(core)["summary"])
     typer.echo(f"Workspace: {core.config.folders.expanded().workspace}")
 
 

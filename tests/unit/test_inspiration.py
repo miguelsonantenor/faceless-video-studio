@@ -110,3 +110,32 @@ def test_the_planner_paces_shots_like_the_examples(core: Core) -> None:
     r = core.planner.propose(1)
     assert len(r["spec"]["timeline"]["segments"]) > len(before)
     assert any("median shot of the inspiration set" in n for n in r["notes"])
+
+
+def test_a_set_keeps_its_written_guideline_with_a_number(core: Core) -> None:
+    root = _folder(core)
+    for name in ("storytime", "facts"):
+        (root / name).mkdir(parents=True)
+    insp = core.inspiration
+    assert insp.guidelines() == [] and insp.scan()[1]["guideline"] is None
+    insp.save_guideline("storytime", " Start in the middle of the story. ", source="claude")
+    insp.save_guideline("facts", "One fact a sentence.")
+    again = insp.save_guideline("storytime", "Start in the middle. End on a question.")
+    assert (again["guideline"]["number"], again["guideline"]["version"]) == (1, 2)
+    insp.save_guideline("storytime", "Start in the middle. End on a question.")  # no change
+    assert [(g["number"], g["set"], g["version"], g["words"]) for g in insp.guidelines()] == [
+        (1, "storytime", 2, 8), (2, "facts", 1, 4)]
+    first = insp.guideline("storytime", version=1)
+    assert first is not None and (first["text"], first["author"]) == (
+        "Start in the middle of the story.", "claude")
+    assert insp.with_guideline(2) == insp.with_guideline("facts") == "facts"
+    assert "guideline 1" in core.activity.recent(1)[0]["summary"]
+    for bad in (lambda: insp.with_guideline(7), lambda: insp.save_guideline("facts", "  "),
+                lambda: insp.save_guideline("nope", "text")):
+        with pytest.raises(FvsError):
+            bad()
+    # the folder moved away and back: the guideline is still the set's
+    (root / "facts").rename(root.parent / "facts-away")
+    assert [s["name"] for s in insp.scan()] == [ROOT_SET, "storytime"]
+    (root.parent / "facts-away").rename(root / "facts")
+    assert insp.scan()[1]["guideline"]["text"] == "One fact a sentence."

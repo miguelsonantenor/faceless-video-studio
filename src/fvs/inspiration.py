@@ -13,6 +13,11 @@ loudness, each as the median and range across the set plus the value per video. 
 sheet shows three frames of each video, so Claude can judge what is not measured
 (caption look, framing, colour, transitions). The profile is cached by a fingerprint of
 the videos and their notes.
+
+A set also carries its written guideline (INS-4): how videos in that style are made, as
+Claude worked it out from the examples and as the creator corrected it. It is kept in
+the database, a new version at every save, so a later conversation reads it from FVS
+instead of a file in someone's project.
 """
 
 from __future__ import annotations
@@ -49,6 +54,7 @@ CELL = (112, 200)  # one frame, 9:16
 GAP = 6
 MAX_SIDE = 1024
 SHOT_RANGE = (0.8, 6.0)  # the planner's target shot length stays in here (INS-3)
+GUIDELINE_MAX_CHARS = 60_000
 MEASURES = ("length_s", "median_shot_s", "cuts_per_s", "first_word_s", "words_per_minute",
             "words_per_sentence", "hook_words", "hook_seconds", "speech_share",
             "loudness_lufs")
@@ -192,7 +198,73 @@ class Inspiration:
             v["file_name"] = Path(v["path"]).name
         default = self.settings.get().defaults.inspiration_set
         return {"id": row["id"], "name": name, "folder": row["folder"], "videos": videos,
-                "is_default": name == default}
+                "is_default": name == default, "guideline": self.guideline(name)}
+
+    # ---- the written guideline -----------------------------------------------------
+
+    def guideline(self, name: str, version: int | None = None) -> dict[str, Any] | None:
+        """The set's guideline, the latest version unless one is asked for."""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM inspiration_guidelines WHERE set_name = ? AND "
+                "(version = ? OR ? IS NULL) ORDER BY version DESC LIMIT 1",
+                (name, version, version)).fetchone()
+        if row is None:
+            return None
+        return {"number": row["number"], "version": row["version"], "text": row["text"],
+                "author": row["author"], "saved_at": row["created_at"],
+                "words": len(row["text"].split())}
+
+    def guidelines(self) -> list[dict[str, Any]]:
+        """Every guideline there is, by number, without its text."""
+        with self.db.connect() as conn:
+            names = [r[0] for r in conn.execute(
+                "SELECT set_name FROM inspiration_guidelines GROUP BY set_name "
+                "ORDER BY MIN(number)")]
+        found = [(name, self.guideline(name)) for name in names]
+        return [{"number": g["number"], "set": name, "version": g["version"],
+                 "words": g["words"], "saved_at": g["saved_at"]} for name, g in found if g]
+
+    def with_guideline(self, ref: int | str) -> str:
+        """The name of the set whose guideline is meant: its number, or the set's name."""
+        known = self.guidelines()
+        match = [g["set"] for g in known if str(ref) in (str(g["number"]), g["set"])]
+        if not match:
+            there = ", ".join(f"{g['number']} ({g['set']})" for g in known) or "none yet"
+            raise FvsError(ErrorCode.NOT_FOUND, f"There is no guideline {ref!r}.",
+                           f"Use a guideline number or its set name ({there}). A set gets "
+                           "one when fvs_inspiration is called with guideline.")
+        return match[0]
+
+    def save_guideline(self, name: str, text: str,
+                       source: Source = "creator") -> dict[str, Any]:
+        """Keep ``text`` as the set's guideline: the whole of it, replacing the last one.
+        Saving the same text again changes nothing."""
+        self.scan()
+        self.get(name)  # NOT_FOUND names the sets there are
+        text = text.strip()
+        if not text or len(text) > GUIDELINE_MAX_CHARS:
+            raise FvsError(ErrorCode.SPEC_INVALID,
+                           "A guideline needs some text." if not text else
+                           f"The guideline has {len(text):,} characters; it may have at "
+                           f"most {GUIDELINE_MAX_CHARS:,}.",
+                           "Send the whole guideline as text, in plain words or Markdown.")
+        last = self.guideline(name)
+        if last is None or last["text"] != text:
+            version = (last["version"] if last else 0) + 1
+            with self.db.transaction() as conn:
+                number = last["number"] if last else conn.execute(
+                    "SELECT COALESCE(MAX(number), 0) + 1 FROM inspiration_guidelines"
+                ).fetchone()[0]
+                conn.execute("INSERT INTO inspiration_guidelines (set_name, version, number, "
+                             "text, author, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                             (name, version, number, text,
+                              "creator" if source == "creator" else "claude", now_iso()))
+            self.activity.add(f"Saved guideline {number}, of the inspiration set {name!r} "
+                              f"(version {version}, {len(text.split())} words).",
+                              source=source,
+                              tool="fvs_inspiration" if source == "claude" else None)
+        return self.get(name)
 
     def choose(self, name: str | None) -> str | None:
         """The set to use: the one named, else the default, else the only one with videos."""

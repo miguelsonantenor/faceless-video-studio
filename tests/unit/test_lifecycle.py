@@ -283,3 +283,20 @@ def test_a_batch_over_budget_needs_permission(core: Core) -> None:
     assert again["job_id"] == out["job_id"]  # MCP-6: no duplicate job
     with pytest.raises(FvsError):
         core.batches.run([p["number"]], ["dance"])
+
+
+def test_several_projects_are_deleted_at_once(core: Core) -> None:
+    a, b = make_project(core), make_project(core)
+    folder = core.projects.folder(a)
+    folder.mkdir(parents=True)
+    (folder / "render.mp4").write_bytes(b"x" * 1000)
+    with core.db.connect() as conn:
+        conn.execute("INSERT INTO jobs (id, kind, project_id, state, payload, created_at, "
+                     "updated_at) VALUES ('j1', 'render', ?, 'running', '{}', 'now', 'now')",
+                     (b["id"],))
+    done = core.projects.delete_many([a["number"], b["number"], 99])
+    assert done["deleted"] == [a["number"]] and done["bytes"] == 1000
+    assert [k["project"] for k in done["kept"]] == [b["number"], 99]
+    assert not folder.exists() and "2 could not be deleted" in done["summary"]
+    assert core.projects.get_row(b["number"])["state"] == "new"
+    assert core.activity.recent(1)[0]["summary"] == done["summary"]

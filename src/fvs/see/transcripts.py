@@ -30,6 +30,11 @@ class Transcripts:
         key = f"{media.resolve()}|{st.st_size}|{st.st_mtime_ns}|{MODEL_SIZE}"
         return self.cache_dir / f"{hashlib.sha1(key.encode()).hexdigest()}.json"
 
+    def stale(self, media: list[Path]) -> list[Path]:
+        """The cached transcripts that belong to none of ``media`` as it is now."""
+        keep = {self._path(m) for m in media if m.is_file()}
+        return [p for p in self.cache_dir.glob("*.json") if p not in keep]
+
     def cached(self, media: Path) -> dict[str, Any] | None:
         path = self._path(media)
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None

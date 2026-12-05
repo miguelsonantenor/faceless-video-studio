@@ -34,7 +34,7 @@ from fvs.mcp.tools import ProjectGetArgs, project_get
 from fvs.projects import STATE_LABELS, project_public
 from fvs.runtime import FROZEN, self_command
 from fvs.see.stills import STILL_H, STILL_W
-from fvs.storage import clean, usage
+from fvs.storage import clean, delete_projects, sweep, usage
 from fvs.voice.elevenlabs import verify_key
 
 CLAUDE_SEEN_S = 300  # "Claude connected" when it called a tool in the last 5 minutes
@@ -191,7 +191,17 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
 
     @app.delete("/api/projects/{ref}")
     async def delete_project(ref: str) -> dict[str, Any]:
-        return await run(core.projects.delete, ref)
+        out = await run(core.projects.delete, ref)
+        await run(sweep, core)
+        return out
+
+    @app.post("/api/projects/delete")
+    async def delete_many(data: Annotated[dict[str, Any], Body()]) -> dict[str, Any]:
+        refs = data.get("projects")
+        if not isinstance(refs, list) or not refs:
+            raise FvsError(ErrorCode.SPEC_INVALID, "Which projects should go?",
+                           'Send {"projects": [3, 4]} with their numbers.')
+        return await run(delete_projects, core, refs)
 
     @app.get("/api/storage")
     async def storage() -> dict[str, Any]:
@@ -388,6 +398,11 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
     async def inspiration_note(name: str, number: int,
                                data: Annotated[dict[str, Any], Body()]) -> dict[str, Any]:
         return await run(core.inspiration.set_note, name, number, str(data.get("note", "")))
+
+    @app.put("/api/inspiration/{name}/guideline")
+    async def inspiration_guideline(name: str,
+                                    data: Annotated[dict[str, Any], Body()]) -> dict[str, Any]:
+        return await run(core.inspiration.save_guideline, name, str(data.get("text", "")))
 
     @app.get("/api/inspiration/{name}/thumbs/{content_hash}.jpg")
     async def inspiration_thumb(name: str, content_hash: str) -> Response:

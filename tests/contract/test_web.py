@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from fvs.api import create_app, web
 from fvs.core import Core
-from tests.conftest import add_clip, make_project, voiced_project, wait_for
+from tests.conftest import TIMINGS, add_clip, make_project, voiced_project, wait_for
 from tests.fake_elevenlabs import FakeElevenLabs
 
 BASE = "http://127.0.0.1:8787"
@@ -174,6 +174,12 @@ def test_inspiration_sets_and_notes(client: TestClient, core: Core) -> None:
                       json={"note": "x"}).status_code == 404
     client.patch("/api/settings", json={"defaults.inspiration_set": "perfume"})
     assert client.get("/api/inspiration").json()["default"] == "perfume"
+    saved = client.put("/api/inspiration/perfume/guideline", json={"text": "Cuts only."})
+    assert saved.json()["guideline"] | {"saved_at": ""} == {
+        "number": 1, "version": 1, "text": "Cuts only.", "author": "creator", "words": 2,
+        "saved_at": ""}
+    assert client.put("/api/inspiration/perfume/guideline",
+                      json={"text": ""}).status_code == 422
 
 
 def test_open_folder_opens_only_fvs_folders(client: TestClient, core: Core,
@@ -272,3 +278,49 @@ def test_a_project_can_be_deleted_unless_it_is_working(client: TestClient, core:
                 for t in ("projects", "script_versions", "sentences", "voiceovers")]
     assert left == [0, 0, 0, 0]
     assert client.get(f"/api/projects/{proj['number']}").status_code == 404
+
+
+def test_projects_are_deleted_in_bulk(client: TestClient, core: Core) -> None:
+    numbers = [core.projects.create(clips=[add_clip(core)])["number"] for _ in range(3)]
+    done = client.post("/api/projects/delete", json={"projects": numbers[:2]}).json()
+    assert done["deleted"] == numbers[:2] and done["kept"] == []
+    assert [p["number"] for p in client.get("/api/projects").json()["items"]] == numbers[2:]
+    assert client.post("/api/projects/delete", json={"projects": []}).status_code == 422
+
+
+def test_deleting_projects_takes_their_cached_files_too(client: TestClient, core: Core) -> None:
+    workspace = core.config.folders.expanded().workspace
+    voiced_project(core, [add_clip(core)], {"cache_keys": ["k-keep"]} | TIMINGS)
+    gone = make_project(core)  # a second project, with its own voiceover and sentence
+    voice = core.projects.folder(gone) / "voice"
+    voice.mkdir(parents=True)
+    (voice / "vo2.json").write_text('{"cache_keys": ["k-gone"]}', encoding="utf-8")
+    with core.db.connect() as conn:
+        conn.execute(
+            "INSERT INTO voiceovers (id, project_id, script_version, voice_alias, audio_path, "
+            "timings_path, duration_s, created_at) VALUES ('vo2', ?, 1, 'narrator', ?, ?, 1, "
+            "'now')", (gone["id"], str(voice / "vo2.wav"), str(voice / "vo2.json")))
+    for key in ("k-keep", "k-gone"):
+        (workspace / "voice" / f"{key}.mp3").write_bytes(b"a" * 10)
+        with core.db.connect() as conn:
+            conn.execute("INSERT INTO voice_sentences (cache_key, voice_alias, model_id, "
+                         "audio_path, alignment_path, duration_s, chars_billed, created_at) "
+                         "VALUES (?, 'narrator', 'm', '', '', 1, 5, 'now')", (key,))
+    orphan = workspace / "projects" / "07-left-behind"  # a delete that met an open file
+    orphan.mkdir()
+    (orphan / "render.mp4").write_bytes(b"x" * 100)
+    (workspace / "cache" / "transcripts").mkdir(parents=True, exist_ok=True)
+    (workspace / "cache" / "transcripts" / "old.json").write_text("{}")
+    stray = workspace / "cache" / ("0" * 64)  # analysis of a clip that is not in the library
+    stray.mkdir()
+    assert client.get("/api/storage").json()["leftovers"] == {"count": 3, "bytes": 102}
+
+    done = client.post("/api/projects/delete", json={"projects": [gone["number"]]}).json()
+    assert done["deleted"] == [gone["number"]] and "cached files went too" in done["summary"]
+    assert not orphan.exists() and not stray.exists()
+    assert sorted(f.name for f in (workspace / "voice").iterdir()) == ["k-keep.mp3"]
+    assert list((workspace / "cache" / "transcripts").iterdir()) == []
+    with core.db.connect() as conn:
+        assert [r[0] for r in conn.execute("SELECT cache_key FROM voice_sentences")] == [
+            "k-keep"]
+    assert client.get("/api/storage").json()["leftovers"] == {"count": 0, "bytes": 0}

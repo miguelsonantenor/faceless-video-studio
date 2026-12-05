@@ -68,6 +68,7 @@ interface StorageData {
   folders: { name: "workspace" | "output" | "input" | "inspiration"; path: string;
     bytes: number }[];
   old_renders: { count: number; bytes: number };
+  leftovers: { count: number; bytes: number };
   free_bytes: number;
 }
 
@@ -78,12 +79,16 @@ const FOLDER_WORDS: Record<string, [string, string]> = {
   inspiration: ["Example videos", "the videos Claude studies for your style"],
 };
 
-/** Where the disk space goes, and the one thing FVS can free by itself: old renders. */
+/** Where the disk space goes, and what FVS can free by itself: old renders and what
+ * deleted projects left in the cache. */
 function Storage({ onSaved }: { onSaved: (m: string) => void }) {
   const { data, error, reload } = useLive<StorageData>("/api/storage", ONCE);
   const [asking, setAsking] = useState(false);
   const action = useAction();
   const old = data?.old_renders;
+  const left = data?.leftovers;
+  const count = (old?.count ?? 0) + (left?.count ?? 0);
+  const bytes = (old?.bytes ?? 0) + (left?.bytes ?? 0);
   const clean = () => action.run(async () => {
     const r = await api<{ summary: string }>("/api/storage/clean", { method: "POST" });
     onSaved(r.summary);
@@ -113,27 +118,32 @@ function Storage({ onSaved }: { onSaved: (m: string) => void }) {
           </ul>
           <div className="divide">
             <p className="small" style={{ margin: 0 }}>
-              {old && old.count > 0
-                ? `${old.count} old render${old.count === 1 ? "" : "s"} (${size(old.bytes)}) `
-                  + "can be removed: earlier versions of videos that were rendered again."
-                : "Nothing to free: FVS keeps only the current render of each video. Old "
-                  + "versions are removed when a video is exported."}
+              {count > 0
+                ? [old && old.count > 0 ? `${old.count} old render${old.count === 1 ? "" : "s"}`
+                  + ` (${size(old.bytes)}): earlier versions of videos that were rendered again.`
+                  : "",
+                left && left.count > 0 ? `${left.count} cached file${left.count === 1 ? "" : "s"}`
+                  + ` (${size(left.bytes)}) that only deleted projects used.` : ""]
+                  .filter(Boolean).join(" ") + " These can be removed."
+                : "Nothing to free: FVS keeps only the current render of each video, and "
+                  + "deleting a project removes its cached files with it."}
             </p>
             <div className="buttons">
               <button type="button" className="primary" onClick={() => setAsking(true)}
-                disabled={!old || old.count === 0 || action.busy}>
-                {old && old.count > 0 ? `Free up ${size(old.bytes)}` : "Free up space"}</button>
+                disabled={count === 0 || action.busy}>
+                {count > 0 ? `Free up ${size(bytes)}` : "Free up space"}</button>
               <button type="button" onClick={reload}>Measure again</button>
             </div>
             <ErrorNote error={action.error} />
-            <p className="muted small" style={{ margin: 0 }}>To remove one video's working
-              files, open it from the Dashboard and choose Delete project.</p>
+            <p className="muted small" style={{ margin: 0 }}>To remove videos' working
+              files, tick them on the Dashboard and choose Delete, or open one and choose
+              Delete project. Their cached files go with them.</p>
           </div>
-          <Confirm open={asking} title="Remove old renders?" action="Remove old renders"
+          <Confirm open={asking} title="Free up this space?" action="Free up space"
             busy={action.busy} onConfirm={clean} onCancel={() => setAsking(false)}>
-            <p>{old ? `${old.count} earlier render${old.count === 1 ? "" : "s"} (${size(old.bytes)})`
-              : "Earlier renders"} will be deleted. Exported videos, your clips and the
-              current render of every project stay.</p>
+            <p>{count} item{count === 1 ? "" : "s"} ({size(bytes)}) will be deleted for good:
+              earlier renders and cached files of deleted projects. Exported videos, your
+              clips and the current render of every project stay.</p>
             <p>A removed version can be rendered again if you ever need it.</p>
           </Confirm>
         </>
@@ -457,13 +467,58 @@ function Folders({ data, onSaved }: { data: SettingsPayload; onSaved: (m: string
 
 interface InspirationVideo { number: number; file_name: string; content_hash: string;
   note: string }
-interface InspirationSet { name: string; folder: string; videos: InspirationVideo[] }
+interface Guideline { number: number; version: number; text: string; author: string;
+  saved_at: string; words: number }
+interface InspirationSet { name: string; folder: string; videos: InspirationVideo[];
+  guideline: Guideline | null }
+
+/** The written guideline of one set: Claude writes it after studying the examples, and
+ * the creator can read and correct it here. */
+function GuidelineEditor({ set, onSaved }: { set: InspirationSet;
+  onSaved: (m: string) => void }) {
+  const g = set.guideline;
+  const saved = g?.text ?? "";
+  const [text, setText] = useState(saved);
+  const action = useAction();
+  useEffect(() => setText(saved), [saved]);
+  const changed = text.trim() !== saved;
+  const save = () => action.run(async () => {
+    await api(`/api/inspiration/${encodeURIComponent(set.name)}/guideline`,
+      { method: "PUT", body: { text } });
+    onSaved(`Guideline of ${set.name} saved.`);
+  });
+  const id = `guideline-${set.name}`;
+  return (
+    <details className="guideline">
+      <summary>
+        {g ? <><b>Guideline {g.number}</b> · version {g.version} · {n(g.words)} words ·
+          saved {day(g.saved_at)} by {g.author === "claude" ? "Claude" : "you"}</>
+          : <>No written guideline yet</>}
+      </summary>
+      <div className="stack-s" style={{ marginTop: 8 }}>
+        <label className="small muted" htmlFor={id}>How videos in this style are made.
+          Claude reads it before writing; tell Claude “follow guideline
+          {g ? ` ${g.number}` : " …"}”, or correct it here.</label>
+        <textarea id={id} className="mono" rows={16} value={text} spellCheck={false}
+          placeholder="Claude writes this after studying the examples. You can also write it yourself."
+          onChange={(e) => setText(e.target.value)} />
+        <ErrorNote error={action.error} />
+        <div className="buttons">
+          <button type="button" className="primary" onClick={save}
+            disabled={action.busy || !changed || !text.trim()}>Save guideline</button>
+          {changed && <button type="button" className="quiet"
+            onClick={() => setText(saved)}>Undo changes</button>}
+        </div>
+      </div>
+    </details>
+  );
+}
 
 function InspirationSets({ onSaved }: { onSaved: (m: string) => void }) {
   const { data, error, reload } = useLive<{ folder: string; default: string;
     sets: InspirationSet[] }>("/api/inspiration", ONCE);
   const action = useAction();
-  const sets = data?.sets.filter((s) => s.videos.length) ?? [];
+  const sets = data?.sets.filter((s) => s.videos.length || s.guideline) ?? [];
 
   const choose = (name: string) => action.run(async () => {
     await api("/api/settings", { method: "PATCH", body: { "defaults.inspiration_set": name } });
@@ -492,7 +547,8 @@ function InspirationSets({ onSaved }: { onSaved: (m: string) => void }) {
       <p className="small muted">Put videos whose style you want in the inspiration folder,
         one subfolder per style (for example <span className="mono">perfume</span>). Claude
         measures their length, pace, hooks and sound, looks at their frames, and makes your
-        videos the same way. Their footage is never used.</p>
+        videos the same way. Their footage is never used. What Claude learns from a set is
+        kept with it as a numbered guideline, so every new conversation starts from it.</p>
       <ErrorNote error={error ?? action.error} />
       {data && (
         <label className="field" style={{ maxWidth: 360 }}>Claude follows
@@ -508,6 +564,7 @@ function InspirationSets({ onSaved }: { onSaved: (m: string) => void }) {
       {sets.map((s) => (
         <div key={s.name} className="divide stack-s">
           <b>{s.name}</b>
+          <GuidelineEditor set={s} onSaved={(m) => { reload(); onSaved(m); }} />
           <div className="insp-videos">
             {s.videos.map((v) => (
               <div key={v.content_hash} className="insp-video">

@@ -330,3 +330,21 @@ def test_stdio_proxy_with_the_sdk_client(served: Core, home: Path, tmp_path: Pat
     assert tools == TOOLS
     assert guide["voices"][0]["alias"] == "narrator"
     assert len(prompts) == 4
+
+
+def test_guidelines_are_read_saved_and_followed_over_mcp(client: TestClient,
+                                                         mcore: Core) -> None:
+    root = mcore.config.folders.expanded().inspiration
+    (root / "storytime").mkdir(parents=True)
+    (root / "storytime" / "a.mp4").write_bytes(b"one")
+    mcore.inspiration.scan()
+    mcore.inspiration.save_guideline("storytime", "Start in the middle of the story.")
+    mcore.settings.update({"defaults.inspiration_set": "storytime"})
+    brief = call(client, "fvs_guide", {"sections": ["inspiration"]})["structuredContent"][
+        "inspiration"]
+    assert brief["guideline"]["text"] == "Start in the middle of the story."
+    assert [(g["number"], g["set"]) for g in brief["guidelines"]] == [(1, "storytime")]
+    made = call(client, "fvs_project_create", {"clips": [add_clip(mcore)], "guideline": 1})
+    assert made["structuredContent"]["projects"][0]["guideline"] == "storytime"
+    wrong = call(client, "fvs_project_create", {"clips": [add_clip(mcore)], "guideline": 5})
+    assert error_of(wrong)["code"] == "NOT_FOUND" and "1 (storytime)" in error_of(wrong)["fix"]

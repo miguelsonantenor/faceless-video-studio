@@ -111,7 +111,7 @@ def project_public(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"], "number": row["number"], "title": row["title"],
         "slug": row["slug"], "series": row["series"], "part": row["part"],
-        "state": row["state"], "template": row["template"],
+        "state": row["state"], "template": row["template"], "guideline": row["guideline"],
         "script_version": row["script_v"], "voiceover_id": row["voiceover_id"],
         "spec_version": row["spec_v"], "render_id": row["render_id"],
         "failed": bool(row["failed"]),
@@ -132,10 +132,9 @@ class Projects:
         """``workspace/projects/<NN>-<slug>`` (DS 6.2)."""
         return self.workspace / "projects" / f"{project['number']:02d}-{project['slug']}"
 
-    def delete(self, ref: int | str, *, source: Source = "creator") -> dict[str, Any]:
-        """Remove a project for good: its scripts, voiceover, edits and renders. A video
-        already exported stays in the output folder; the clips are never touched."""
-        proj = self.get_row(ref)
+    def _remove(self, proj: dict[str, Any]) -> tuple[int, bool]:
+        """Take a project out of the database and its folder off the disk: (bytes freed,
+        whether the folder is still there because another program holds a file open)."""
         with self.db.transaction() as conn:
             if conn.execute("SELECT 1 FROM jobs WHERE project_id = ? AND state IN "
                             "('queued', 'running')", (proj["id"],)).fetchone():
@@ -143,17 +142,60 @@ class Projects:
                                f"Project #{proj['number']} has work running.",
                                "Wait for it to finish, or cancel its job first.")
             conn.execute("DELETE FROM projects WHERE id = ?", (proj["id"],))
-        freed = folder_bytes(self.folder(proj))
-        shutil.rmtree(self.folder(proj), ignore_errors=True)
+        folder = self.folder(proj)
+        before = folder_bytes(folder)
+        shutil.rmtree(folder, ignore_errors=True)
+        return before - folder_bytes(folder), folder.exists()
+
+    def delete(self, ref: int | str, *, source: Source = "creator") -> dict[str, Any]:
+        """Remove a project for good: its scripts, voiceover, edits and renders. A video
+        already exported stays in the output folder; the clips are never touched."""
+        proj = self.get_row(ref)
+        freed, left = self._remove(proj)
         summary = (f"Deleted project #{proj['number']} “{proj['title']}”, freeing "
                    f"{freed / 1e6:.0f} MB.")
+        if left:
+            summary += (" A file in its folder is open in another program, so the folder "
+                        f"is still there: {self.folder(proj)}")
         self.activity.add(summary, source=source)
         return {"project": proj["number"], "bytes": freed, "summary": summary}
 
+    def delete_many(self, refs: list[int | str], *,
+                    source: Source = "creator") -> dict[str, Any]:
+        """Remove several projects at once. One that cannot go (work running, or not
+        found) is left as it is and named with the reason."""
+        deleted: list[int] = []
+        kept: list[dict[str, Any]] = []
+        folders: list[str] = []
+        freed = 0
+        for ref in refs:
+            try:
+                proj = self.get_row(ref)
+                gone, left = self._remove(proj)
+            except FvsError as exc:
+                kept.append({"project": ref, "why": exc.message})
+                continue
+            deleted.append(proj["number"])
+            freed += gone
+            if left:
+                folders.append(str(self.folder(proj)))
+        summary = f"Deleted {len(deleted)} project(s), freeing {freed / 1e6:.0f} MB."
+        if kept:
+            summary += f" {len(kept)} could not be deleted: {kept[0]['why']}"
+        if folders:
+            summary += (f" {len(folders)} folder(s) are still there because a file is open "
+                        f"in another program, the first: {folders[0]}")
+        if deleted:
+            self.activity.add(summary, source=source)
+        return {"deleted": deleted, "kept": kept, "folders_left": folders, "bytes": freed,
+                "summary": summary}
+
     def create(self, *, clips: list[int | str], title: str | None = None,
                series: str | None = None, part: int | None = None,
-               template: str | None = None, source: Source = "claude") -> dict[str, Any]:
-        """One project from one or more clips (PRJ-1, PRJ-2, PRJ-3)."""
+               template: str | None = None, guideline: str | None = None,
+               source: Source = "claude") -> dict[str, Any]:
+        """One project from one or more clips (PRJ-1, PRJ-2, PRJ-3). ``guideline`` is the
+        inspiration set whose written guideline the video follows, when one is named."""
         if not clips:
             raise FvsError(ErrorCode.NOT_FOUND, "A project needs at least one clip.",
                            "Pass the clip numbers from fvs_library_scan, e.g. clips=[3].")
@@ -167,8 +209,9 @@ class Projects:
             pid = uuid.uuid4().hex
             conn.execute(
                 "INSERT INTO projects (id, number, title, slug, series, part, template, "
-                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (pid, number, title, slugify(title), series, part, template, at, at))
+                "guideline, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (pid, number, title, slugify(title), series, part, template, guideline,
+                 at, at))
             conn.executemany(
                 "INSERT INTO project_clips (project_id, clip_id, position) VALUES (?, ?, ?)",
                 [(pid, cid, i) for i, cid in enumerate(ids)])

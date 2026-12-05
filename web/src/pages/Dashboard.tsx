@@ -1,8 +1,10 @@
 // What is happening: counts by state, every project, Claude's activity, running jobs,
 // and what needs the creator (REV-1, REV-2, REV-5).
-import { useState, type MouseEvent } from "react";
-import { ONCE, useLive, WITH_PROGRESS, type Overview, type ProjectRow, type State } from "../api";
-import { clock, day, ErrorNote, Link, Mark, n, navigate, OpenFolder, StateChip } from "../ui";
+import { useCallback, useState, type MouseEvent } from "react";
+import { api, ONCE, useLive, WITH_PROGRESS, type ApiError, type Overview, type ProjectRow,
+  type State } from "../api";
+import { clock, Confirm, day, ErrorNote, Link, Mark, n, navigate, OpenFolder, StateChip,
+  Toast } from "../ui";
 
 interface Doctor {
   checks: { name: string; status: "ok" | "warn" | "fail"; detail: string; fix: string | null }[];
@@ -14,7 +16,8 @@ const TONE: Partial<Record<State, string>> = {
 };
 
 export function Dashboard({ overview }: { overview: Overview | null }) {
-  const { data, error } = useLive<{ items: ProjectRow[] }>("/api/projects", WITH_PROGRESS);
+  const { data, error, reload } = useLive<{ items: ProjectRow[] }>("/api/projects",
+    WITH_PROGRESS);
   const [filter, setFilter] = useState<State | null>(null);
   const [query, setQuery] = useState("");
   const rows = data?.items ?? [];
@@ -25,10 +28,40 @@ export function Dashboard({ overview }: { overview: Overview | null }) {
   const showAll = () => { setFilter(null); setQuery(""); };
   // The whole row opens the project; its link stays the way in for the keyboard.
   const openRow = (e: MouseEvent, number: number) => {
-    if ((e.target as HTMLElement).closest("a, button") || window.getSelection()?.toString()) {
+    if ((e.target as HTMLElement).closest("a, button, input, label")
+      || window.getSelection()?.toString()) {
       return;
     }
     navigate(`/projects/${number}`);
+  };
+  // Projects ticked for deleting; only those still on the list count.
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<ApiError | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const clearToast = useCallback(() => setToast(null), []);
+  const chosen = rows.filter((r) => picked.has(r.number));
+  const allShown = shown.length > 0 && shown.every((r) => picked.has(r.number));
+  const pick = (numbers: number[], on: boolean) => setPicked((old) => {
+    const next = new Set(old);
+    numbers.forEach((k) => (on ? next.add(k) : next.delete(k)));
+    return next;
+  });
+  const deletePicked = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      const done = await api<{ summary: string }>("/api/projects/delete",
+        { method: "POST", body: { projects: chosen.map((r) => r.number) } });
+      setPicked(new Set());
+      setToast(done.summary);
+      reload();
+    } catch (e) {
+      setFailed(e as ApiError);
+    }
+    setBusy(false);
+    setAsking(false);
   };
   const byId = new Map(rows.map((r) => [r.id, r]));
   const attention = rows.filter((r) => r.failed || r.state === "changes_requested");
@@ -92,9 +125,16 @@ export function Dashboard({ overview }: { overview: Overview | null }) {
             <h2>Projects</h2>
             <div className="tools">
               <span className="muted small" role="status">
-                {!rows.length ? "" : narrowed ? `${shown.length} of ${rows.length}`
-                  : `${rows.length} · latest activity first`}
+                {!rows.length ? "" : chosen.length ? `${chosen.length} selected`
+                  : narrowed ? `${shown.length} of ${rows.length}`
+                    : `${rows.length} · latest activity first`}
               </span>
+              {chosen.length > 0 && <>
+                <button type="button" className="danger" onClick={() => setAsking(true)}>
+                  Delete {chosen.length}</button>
+                <button type="button" className="quiet" onClick={() => setPicked(new Set())}>
+                  Clear</button>
+              </>}
               {narrowed && <button type="button" className="quiet" onClick={showAll}>
                 Show all</button>}
               <input type="search" className="search" value={query} placeholder="Search projects"
@@ -102,7 +142,7 @@ export function Dashboard({ overview }: { overview: Overview | null }) {
                 onChange={(e) => setQuery(e.target.value)} />
             </div>
           </div>
-          <ErrorNote error={error} />
+          <ErrorNote error={error ?? failed} />
           {!data && !error ? (
             <p className="muted" style={{ padding: "16px 20px" }}>Loading projects…</p>
           ) : data && rows.length === 0 ? (
@@ -120,12 +160,24 @@ export function Dashboard({ overview }: { overview: Overview | null }) {
             <div className="scroll-x">
               <table>
                 <thead>
-                  <tr><th scope="col">#</th><th scope="col">Video</th><th scope="col">State</th>
+                  <tr>
+                    <th scope="col" className="tick">
+                      <input type="checkbox" checked={allShown}
+                        aria-label={narrowed ? "Select the projects shown"
+                          : "Select all projects"}
+                        onChange={(e) => pick(shown.map((r) => r.number), e.target.checked)} />
+                    </th>
+                    <th scope="col">#</th><th scope="col">Video</th><th scope="col">State</th>
                     <th scope="col">Where it stands</th><th scope="col">Length</th></tr>
                 </thead>
                 <tbody>
                   {shown.map((r) => (
                     <tr key={r.id} className="link-row" onClick={(e) => openRow(e, r.number)}>
+                      <td className="tick">
+                        <input type="checkbox" checked={picked.has(r.number)}
+                          aria-label={`Select project ${r.number}, ${r.title}`}
+                          onChange={(e) => pick([r.number], e.target.checked)} />
+                      </td>
                       <td className="num">#{r.number}</td>
                       <td>
                         <Link to={`/projects/${r.number}`} className="title">{r.title}</Link>
@@ -205,6 +257,16 @@ export function Dashboard({ overview }: { overview: Overview | null }) {
           )}
         </aside>
       </div>
+      <Confirm open={asking} busy={busy} onCancel={() => setAsking(false)}
+        title={`Delete ${chosen.length} project${chosen.length === 1 ? "" : "s"}?`}
+        action={`Delete ${chosen.length}`} onConfirm={deletePicked}>
+        <p>Their scripts, voiceovers, edits and renders are removed for good. Videos you
+          already exported stay in the output folder, and your clips are never touched.</p>
+        <p className="muted small">
+          {chosen.slice(0, 6).map((r) => `#${r.number} ${r.title}`).join(", ")}
+          {chosen.length > 6 ? ` and ${chosen.length - 6} more` : ""}</p>
+      </Confirm>
+      <Toast text={toast} onDone={clearToast} />
     </main>
   );
 }

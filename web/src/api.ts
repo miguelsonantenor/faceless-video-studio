@@ -232,7 +232,7 @@ export interface ProjectDetail {
     id: string; number: number; title: string; state: State; failed: boolean;
     last_error: { message: string; fix: string } | null; stale: string[];
     script_version: number | null; spec_version: number | null; render_id: string | null;
-    template: string | null;
+    template: string | null; guideline: string | null;
   };
   state_label: string;
   clips: { number: number; file_name: string; duration_s: number }[];

@@ -75,18 +75,21 @@ def guide(core: Core, a: GuideArgs) -> dict[str, Any]:
 
 
 def _inspiration_brief(core: Core) -> dict[str, Any]:
-    """INS-3: the creator's chosen examples, as the guide shows them (no analysis here)."""
+    """INS-3, INS-4: the creator's chosen examples and the written guidelines, as the
+    guide shows them (no analysis here)."""
     name = core.settings.get().defaults.inspiration_set
     profile = core.inspiration.cached_profile(name)
+    written = {"guidelines": core.inspiration.guidelines(),
+               "guideline": core.inspiration.guideline(name) if name else None}
     if not name:
-        return {"set": None, "note": "No inspiration set is chosen. If the creator has "
-                "example videos, fvs_inspiration lists the sets."}
+        return {"set": None, **written, "note": "No inspiration set is chosen. If the "
+                "creator has example videos, fvs_inspiration lists the sets."}
     if profile is None:
-        return {"set": name, "note": "Call fvs_inspiration to analyse the examples and see "
-                "their look sheet before writing the script."}
+        return {"set": name, **written, "note": "Call fvs_inspiration to analyse the "
+                "examples and see their look sheet before writing the script."}
     keep = ("length_s", "median_shot_s", "first_word_s", "words_per_minute",
             "hook_words", "loudness_lufs")
-    return {"set": name, "summary": profile["summary"],
+    return {"set": name, **written, "summary": profile["summary"],
             "measures": {k: profile["measures"][k] for k in keep},
             "notes": [f"{v['number']}: {v['note']}" for v in profile["per_video"]
                       if v["note"]],
@@ -96,24 +99,45 @@ def _inspiration_brief(core: Core) -> dict[str, Any]:
 
 
 class InspirationArgs(Args):
-    set: str | None = Field(None, description="Set name (a subfolder of the inspiration "
-                                              "folder); default the creator's chosen set")
+    set: Ref | None = Field(None, description="Set name (a subfolder of the inspiration "
+                                              "folder) or the number of its guideline; "
+                                              "default the creator's chosen set")
     page: int = Field(1, ge=1, description="Look sheet page, 12 videos each")
     notes: list[dict[str, Any]] | None = Field(
         None, description='Notes on what to take from a video, from the creator, e.g. '
                           '[{"video": 2, "note": "the fast hook"}]')
+    guideline: str | None = Field(
+        None, description="The set's written guideline to keep, the whole text: how "
+                          "videos in this style are made (look, script, do and do not). "
+                          "It replaces the last one; older versions are kept")
+
+
+def _set_name(core: Core, ref: Ref | None) -> str | None:
+    """A set by its name, or by the number of its guideline."""
+    if ref is None or not str(ref).isdigit():
+        return None if ref is None else str(ref)
+    return core.inspiration.with_guideline(ref)
 
 
 def inspiration(core: Core, a: InspirationArgs) -> Seen:
+    wanted = _set_name(core, a.set)
+    if a.guideline is not None:
+        name = core.inspiration.choose(wanted)
+        if name is None:
+            raise FvsError(ErrorCode.SPEC_INVALID, "Which set is the guideline for?",
+                           "Pass set with the guideline.")
+        core.inspiration.save_guideline(name, a.guideline, source="claude")
     if a.notes:
-        name = core.inspiration.choose(a.set)
+        name = core.inspiration.choose(wanted)
         if name is None:
             raise FvsError(ErrorCode.SPEC_INVALID, "Which set are the notes for?",
                            "Pass set with the notes.")
         for n in a.notes:
             core.inspiration.set_note(name, n.get("video", ""), str(n.get("note", "")),
                                       source="claude")
-    data, sheet = core.inspiration.profile(a.set, page=a.page)
+    data, sheet = core.inspiration.profile(wanted, page=a.page)
+    if data.get("set"):
+        data = {**data, "guideline": core.inspiration.guideline(data["set"])}
     return Seen([sheet] if sheet else [], data)
 
 
@@ -150,12 +174,17 @@ class CreateArgs(Args):
     series: str | None = Field(None, description="Series name for a multi-part series")
     part: int | None = Field(None, ge=1)
     template: str | None = Field(None, description="Template name from fvs_guide")
+    guideline: Ref | None = Field(None, description="The written guideline the video "
+                                                    "follows: its number or its set "
+                                                    "name, from fvs_guide")
 
 
 def project_create(core: Core, a: CreateArgs) -> dict[str, Any]:
     groups = [[c] for c in a.clips] if a.one_per_clip else [a.clips]
+    follows = None if a.guideline is None else core.inspiration.with_guideline(a.guideline)
     made = [core.projects.create(clips=g, title=a.title if len(groups) == 1 else None,
-                                 series=a.series, part=a.part, template=a.template)
+                                 series=a.series, part=a.part, template=a.template,
+                                 guideline=follows)
             for g in groups]
     nums = ", ".join(f"#{p['number']}" for p in made)
     return {"projects": made, "summary": f"Created project(s) {nums}."}
@@ -560,7 +589,8 @@ def build_registry() -> Registry:
     r.add(Tool("fvs_guide", "Load the guide", "Start here, once per conversation. Returns "
                "the workflow, the script markup, the Edit Spec JSON schema, templates, "
                "caption styles, voices, today's character budget, the ElevenLabs quota "
-               "left and the settings. Free.", GuideArgs, guide, read_only=True,
+               "left, the settings, and the written guidelines of the inspiration sets "
+               "(the default set's in full). Free.", GuideArgs, guide, read_only=True,
                idempotent=True))
     r.add(Tool("fvs_library_scan", "Scan for clips", "Find new clips in the creator's "
                "input folder and list every clip with its number, length, resolution and "
@@ -569,7 +599,8 @@ def build_registry() -> Registry:
                example='{"subfolders": false}'))
     r.add(Tool("fvs_project_create", "Create projects", "Create a project (one video) from "
                "one or more clips; one_per_clip makes one project per clip. Use series and "
-               "part for a multi-part series. Returns project numbers. Free.", CreateArgs,
+               "part for a multi-part series, and guideline for the written guideline the "
+               "video follows. Returns project numbers. Free.", CreateArgs,
                project_create, example='{"clips": [4, 7, 9], "title": "Volcano facts"}'))
     r.add(Tool("fvs_project_get", "Read a project", "Everything about one project in one "
                "call: state, script, sentence and word timings, Edit Spec, resolved "
@@ -685,8 +716,9 @@ def build_registry() -> Registry:
                "endings and loudness (median, range and per video) plus a look sheet image "
                "of 3 frames per video for what is not measured (caption look, framing, "
                "colour). Use it before writing scripts and planning edits, and match it. "
-               "Never use these videos as footage. A first analysis may return a job_id. "
-               "Free.", InspirationArgs, inspiration, images=True,
+               "Never use these videos as footage. Also returns the set's written "
+               "guideline, and saves a new one when guideline is passed. A first analysis "
+               "may return a job_id. Free.", InspirationArgs, inspiration, images=True,
                example='{"set": "perfume"}'))
     r.add(Tool("fvs_settings", "Settings", "Read or change settings: video length, daily "
                "character budget, export folder, default template and voice, renders at "

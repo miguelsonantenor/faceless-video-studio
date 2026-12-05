@@ -17,7 +17,12 @@ One video (a "project"), about 14 calls:
 clips for a compilation; series and part for a multi-part series).
 2. fvs_clip_inspect each clip (details, scenes, speech, contact sheet); fvs_frames for \
 any moment you want to see closely. If the guide names an inspiration set (the creator's \
-example videos), call fvs_inspiration and match its length, pace, hooks and look.
+example videos), call fvs_inspiration and match its length, pace, hooks and look. A set \
+can have a written guideline, with a number: the guide lists them and gives the default \
+set's in full. Read the one a video follows in full before writing, and name it when you \
+create the project (guideline). The creator may ask for "guideline 2", or several videos \
+of one clip each following another. After studying a set for the first time, or when the \
+creator gives a rule, save the whole guideline again with fvs_inspiration (guideline).
 3. Write the voiceover, one sentence per line (markup below), and save it with \
 fvs_script_save. It returns numbered sentences and whether the length fits.
 4. fvs_voiceover_generate with dry_run true to see the cost. COSTS MONEY when not a dry \
