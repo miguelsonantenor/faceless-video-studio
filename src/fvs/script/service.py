@@ -4,7 +4,8 @@ Each save is a new, never-changed version with its numbered sentences. Saving mo
 project to Scripted and marks an existing voiceover and render stale (DS 7). Saving the
 same script again is a no-op, so a retried call never creates a duplicate version.
 A field left out of a save (hook, post caption, hashtags, notes, title, language) keeps
-its value from the version before; an empty value clears it.
+its value from the version before; an empty value clears it. A save also says which
+sentences repeat a line of other projects' scripts (``variety``).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from typing import Any
 from fvs.activity import ActivityLog, Source
 from fvs.errors import ErrorCode, FvsError
 from fvs.projects import Projects, next_state
+from fvs.script import variety
 from fvs.script.markup import Sentence, check_language, parse_script
 from fvs.script.numbers import spoken_units
 from fvs.settings import SettingsService
@@ -180,11 +182,38 @@ class ScriptService:
             self.activity.add(summary, source=source, project_id=proj["id"],
                               tool="fvs_script_save" if source == "claude" else None)
         script = self.current(self.projects.get_row(proj["id"]))
-        return {**script, "unchanged": unchanged, "fit": fit,
+        repeats, latest = self.repeats(proj["id"], fields["title"],
+                                       [s.spoken for s in sentences])
+        warnings += [variety.warning(r, latest) for r in repeats]
+        return {**script, "unchanged": unchanged, "fit": fit, "repeats": repeats,
                 "target": {"min_seconds": settings.video.target_min_seconds,
                            "max_seconds": settings.video.target_max_seconds,
                            "hard_max_seconds": settings.video.max_seconds},
                 "warnings": warnings, "summary": summary}
+
+    def repeats(self, project_id: str, title: str,
+                lines: list[str]) -> tuple[list[dict[str, Any]], int]:
+        """The sentences of a script that other projects' current scripts already say
+        (see ``variety``), and how many of the latest scripts it was held against."""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT p.id, p.number, sv.title, s.spoken_text FROM projects p "
+                "JOIN script_versions sv ON sv.project_id = p.id AND sv.version = "
+                "p.script_v JOIN sentences s ON s.script_version_id = sv.id "
+                "WHERE p.id != ? ORDER BY sv.created_at DESC, p.number DESC, s.i",
+                (project_id,)).fetchall()
+            shared = {r[0] for r in conn.execute(
+                "SELECT DISTINCT project_id FROM project_clips WHERE clip_id IN "
+                "(SELECT clip_id FROM project_clips WHERE project_id = ?)",
+                (project_id,))}
+        scripts: dict[int, list[str]] = {}
+        same: set[int] = set()
+        for r in rows:
+            scripts.setdefault(r["number"], []).append(r["spoken_text"])
+            if r["id"] in shared or variety.subject(r["title"]) == variety.subject(title):
+                same.add(r["number"])
+        latest = dict(list(scripts.items())[:variety.WINDOW])
+        return variety.check(lines, {n: scripts[n] for n in same}, latest), len(latest)
 
     def pace(self, voice_alias: str) -> float | None:
         """Seconds per spoken unit over the voice's latest voiceovers (the median), or

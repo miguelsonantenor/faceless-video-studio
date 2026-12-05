@@ -11,6 +11,7 @@ from fvs.core import Core
 from fvs.errors import ErrorCode, FvsError
 from fvs.projects import next_state, slugify
 from fvs.script.numbers import digits, say, spoken_units
+from fvs.script.variety import alike, subject, words
 from tests.conftest import add_clip, make_project, voiced_project
 
 SCRIPT = ("The volcano makes its own *lightning*.\n"
@@ -201,3 +202,63 @@ def test_the_estimate_learns_the_pace_of_the_voice(core: Core) -> None:
     p = make_project(core)
     r = core.scripts.save(p["number"], voiceover="It lasts 9 to 10 hours.")
     assert r["est_seconds"] == round(len("It lasts nine to ten hours.") * pace, 1)
+
+
+def test_lines_alike_and_not() -> None:
+    def same(a: str, b: str) -> bool:
+        return alike(words(a), words(b))
+
+    # a line with another name in it is the same line; a shared way in is not
+    assert same("If you have seen Etna, you know the feeling.",
+                "If you have seen Stromboli, you know the feeling.")
+    assert not same("The second part is ash, steam and falling rock.",
+                    "The second part is a slow river of lava.")
+    # short lines only when word for word the same
+    assert same("Loud, bright, fast.", "loud, bright, fast")
+    assert not same("Loud, bright, fast.", "Loud, bright, slow.")
+    assert subject(" Volcano Lightning 2") == subject("volcano lightning") != subject("Etna")
+
+
+def test_a_line_said_again_about_the_same_subject_is_reported(core: Core) -> None:
+    make_project(core, "Volcano Lightning")
+    core.scripts.save(1, voiceover="This volcano makes its own lightning.\n"
+                                   "Ash rubs against ash until the sky cracks open.\n"
+                                   "Follow for more.")
+    make_project(core, "Volcano Lightning 2")
+    r = core.scripts.save(2, voiceover="You will not believe this mountain.\n"
+                                       "Ash rubs against ash until the whole sky cracks "
+                                       "open.\nFollow for more.")
+    assert r["repeats"] == [{"sentence": 2, "reason": "same_subject", "projects": [1]}]
+    assert any("Sentence 2" in w and "#1" in w for w in r["warnings"])
+    # the call to action at the end may stay the same; another title is another subject
+    make_project(core, "Geysers")
+    r = core.scripts.save(3, voiceover="Water this hot should not exist.\n"
+                                       "Ash rubs against ash until the sky cracks open.\n"
+                                       "Follow for more.")
+    assert r["repeats"] == []
+
+
+def test_a_clip_in_common_is_the_same_subject(core: Core) -> None:
+    clip = add_clip(core)
+    for title in ("Lightning", "Storm"):
+        core.projects.create(clips=[clip], title=title)
+    core.scripts.save(1, voiceover="The sky turns purple before it strikes.\nFollow me.")
+    r = core.scripts.save(2, voiceover="The sky turns purple before it strikes.\nBye.")
+    assert r["repeats"] == [{"sentence": 1, "reason": "same_subject", "projects": [1]}]
+
+
+def test_a_line_in_three_of_the_latest_scripts_is_overused(core: Core) -> None:
+    def save(number: int, place: str) -> dict:
+        make_project(core, place)
+        return core.scripts.save(number, voiceover=(
+            f"{place} is louder than you think.\n"
+            f"If you have seen {place}, you know the feeling.\nFollow for more."))
+
+    assert save(1, "Etna")["repeats"] == []
+    assert save(2, "Stromboli")["repeats"] == []
+    assert save(3, "Krakatoa")["repeats"] == []
+    r = save(4, "Fuji")
+    assert r["repeats"] == [
+        {"sentence": 1, "reason": "overused", "projects": [1, 2, 3]},
+        {"sentence": 2, "reason": "overused", "projects": [1, 2, 3]}]
+    assert "3 of the latest 3 scripts (#1, #2, #3)" in r["warnings"][-1]

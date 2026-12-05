@@ -602,8 +602,9 @@ def build_registry() -> Registry:
                example='{"project": 3, "target": "render"}'))
     r.add(Tool("fvs_script_save", "Save a script", "Save a new script version: the "
                "voiceover (one sentence per line, markup in fvs_guide), hook, post caption "
-               "and hashtags. Returns numbered sentences, the estimated length and whether "
-               "it fits. SCRIPT_TOO_LONG says how many words to cut. Free.", ScriptArgs,
+               "and hashtags. Returns numbered sentences, the estimated length, whether it "
+               "fits, and which sentences repeat a line of other projects' scripts. "
+               "SCRIPT_TOO_LONG says how many words to cut. Free.", ScriptArgs,
                script_save, idempotent=True,
                example='{"project": 3, "voiceover": "This volcano makes its own '
                        'lightning.\\nThen the whole sky lights up.", "hook": "Volcanoes '
