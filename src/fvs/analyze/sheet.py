@@ -37,12 +37,15 @@ def tile_size(width: int, height: int) -> tuple[int, int]:
 
 
 def grab_frame(path: Path, t: float, size: tuple[int, int],
-               cancelled: Callable[[], bool] | None = None) -> Image.Image | None:
-    """One frame at ``t`` seconds, scaled to ``size``; None if there is no frame there."""
+               cancelled: Callable[[], bool] | None = None,
+               part: tuple[float, float, float, float] | None = None) -> Image.Image | None:
+    """One frame at ``t`` seconds, scaled to ``size``; None if there is no frame there.
+    ``part`` (x, y, w, h as shares of the frame) keeps only that part of it."""
     w, h = size
+    cut = "" if part is None else "crop=iw*{2}:ih*{3}:iw*{0}:ih*{1},".format(*part)
     res = run_tool("ffmpeg", ["-hide_banner", "-loglevel", "error", "-threads", "2",
                               "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1",
-                              "-vf", f"scale={w}:{h}",
+                              "-vf", f"{cut}scale={w}:{h}",
                               "-f", "image2pipe", "-c:v", "png", "-"],
                    timeout=60, cancelled=cancelled)
     if res.returncode != 0 or not res.stdout:

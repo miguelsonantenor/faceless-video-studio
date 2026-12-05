@@ -5,6 +5,7 @@ Cache layout, one folder per clip content hash (DS 6.2)::
     cache/<content_hash>/probe.json        ANA-1 details
     cache/<content_hash>/analysis.json     scenes, black, frozen, loudness (one pass)
     cache/<content_hash>/transcript.json   Whisper words
+    cache/<content_hash>/shots.json        movement, a number every quarter second
     cache/<content_hash>/contact_sheet.jpg + sheet.json
 
 Each file carries ``ANALYZER_VERSION``; raising it makes old results be recomputed.
@@ -20,16 +21,18 @@ from typing import Any
 from fvs.analyze.detect import detect
 from fvs.analyze.probe import Probe, probe
 from fvs.analyze.sheet import make_sheet
+from fvs.analyze.shots import measure, stretches
 from fvs.analyze.transcribe import Whisper
 from fvs.atomic import write_text_atomic
 from fvs.errors import FvsError
 
 ANALYZER_VERSION = 2  # 2: probe details no longer store coded width/height
-EXTRAS = ("scenes", "black_frozen", "loudness", "transcript")
+EXTRAS = ("scenes", "black_frozen", "loudness", "transcript", "shots")
 DETECT_EXTRAS = frozenset({"scenes", "black_frozen", "loudness"})
 
 # Rough speeds used to decide whether analysis runs inline or as a job (ANA-7).
 DECODE_1080P_X_REALTIME = 8.0     # the detection pass decodes 1080p at ~8× real time
+SHOTS_1080P_X_REALTIME = 3.0      # measured on a 1080p 60 fps HEVC clip
 SHEET_SECONDS = 2.0
 
 
@@ -71,6 +74,8 @@ class Analyzer:
         if "transcript" in extras and clip.get("has_audio") and \
                 self._read(clip, "transcript.json") is None:
             out.add("transcript")
+        if "shots" in extras and self._read(clip, "shots.json") is None:
+            out.add("shots")
         return out
 
     def estimate_seconds(self, clip: dict[str, Any], parts: set[str]) -> float:
@@ -85,6 +90,8 @@ class Analyzer:
             est += duration * (pixels / (1920 * 1080)) / DECODE_1080P_X_REALTIME
         if "transcript" in parts:
             est += duration / self.whisper.device.x_realtime
+        if "shots" in parts:
+            est += duration * (pixels / (1920 * 1080)) / SHOTS_1080P_X_REALTIME
         return round(est, 1)
 
     # ---- analysis ------------------------------------------------------------------
@@ -129,6 +136,12 @@ class Analyzer:
                                duration_s=info.duration_s, cancelled=cancelled)
             self._write(clip, "sheet.json", {"times": times})
 
+        if "shots" in extras and self._read(clip, "shots.json") is None:
+            step(0.55, "Finding the steady shots")
+            moved = measure(path, width=info.width, height=info.height,
+                            duration_s=info.duration_s, cancelled=cancelled)
+            self._write(clip, "shots.json", {"movement": moved})
+
         if "transcript" in extras and info.has_audio and \
                 self._read(clip, "transcript.json") is None:
             step(0.6, "Transcribing speech in the clip")
@@ -142,6 +155,11 @@ class Analyzer:
                 self._write(clip, "transcript.json", {"transcript": text})
         step(1.0, "Done")
         return self.result(clip, extras)
+
+    def shots(self, clip: dict[str, Any]) -> dict[str, Any] | None:
+        """The clip's steady and fast-moving stretches, when it has been measured."""
+        found = self._read(clip, "shots.json")
+        return stretches(found["movement"]) if found else None
 
     def result(self, clip: dict[str, Any],
                extras: set[str] | frozenset[str] = frozenset(EXTRAS)) -> dict[str, Any]:
@@ -171,6 +189,8 @@ class Analyzer:
                         "fix": "Run `fvs whisper-download` once, then inspect the clip again."}
                 else:
                     out["transcript"] = None
+        if "shots" in extras:
+            out["shots"] = self.shots(clip)
         s = self._read(clip, "sheet.json")
         sheet = self.folder(clip) / "contact_sheet.jpg"
         out["contact_sheet"] = ({"path": str(sheet), "times": s["times"]}

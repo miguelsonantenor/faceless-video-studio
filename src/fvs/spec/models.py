@@ -50,9 +50,33 @@ class Transition(_M):
         return {"type": data} if isinstance(data, str) else data
 
 
+class Show(_M):
+    """Put one moment of the clip on screen at a chosen time, instead of giving ``in``.
+
+    The moment is a mark's name (``mark``) or a clip time in seconds (``moment``). It
+    shows when the video is at ``at`` seconds, or ``after`` seconds into this segment.
+    """
+
+    mark: str | None = Field(None, min_length=1, max_length=40)
+    moment: float | None = Field(None, ge=0)
+    at: float | None = Field(None, ge=0)
+    after: float | None = Field(None, ge=0)
+
+    @model_validator(mode="after")
+    def _one_of_each(self) -> Show:
+        if (self.mark is None) == (self.moment is None):
+            raise ValueError('show needs exactly one of "mark" (a moment\'s name) or '
+                             '"moment" (a clip time in seconds)')
+        if (self.at is None) == (self.after is None):
+            raise ValueError('show needs exactly one of "at" (a time of the video) or '
+                             '"after" (seconds into this segment)')
+        return self
+
+
 class Segment(_M):
     clip: int | str
     in_: float = Field(0.0, alias="in", ge=0)
+    show: Show | None = None
     cue: Cue
     motion: Literal["none", "zoom_in", "zoom_out", "pan_left", "pan_right"] = "none"
     transition_in: Transition = Field(default_factory=Transition)

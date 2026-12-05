@@ -15,7 +15,7 @@ fvs_storyboard, listen with fvs_listen.
 One video (a "project"), about 14 calls:
 1. fvs_library_scan, then fvs_project_create (one project per clip by default; several \
 clips for a compilation; series and part for a multi-part series).
-2. fvs_clip_inspect each clip (details, scenes, speech, contact sheet); fvs_frames for \
+2. fvs_clip_inspect each clip (details, scenes, speech, steady shots, a sheet); fvs_frames for \
 any moment you want to see closely. If the guide names an inspiration set (the creator's \
 example videos), call fvs_inspiration and match its length, pace, hooks and look. A set \
 can have a written guideline, with a number: the guide lists them and gives the default \
@@ -45,6 +45,15 @@ script version; only changed sentences are sent to ElevenLabs again.
 Rules:
 - Times in the Edit Spec are cues to sentences and words, not seconds: the voiceover \
 sets the timeline. Use clip time ranges ("in") only to pick the part of a clip.
+- To put one instant of a clip on screen at a chosen time, give the segment "show" \
+instead of "in": {"mark": "the pour", "at": 6.5} shows the clip's moment of that name \
+when the video is at 6.5 s ("moment" takes a clip time instead of a name, "after" \
+counts from the segment's start). FVS works out the in; the resolved timeline says \
+moment_at.
+- A long recording that holds several videos: name each part with fvs_clip_marks and \
+create one project per range (fvs_project_create with range).
+- A save warns when a segment runs through fast movement in its clip (an in-between \
+moment) or leaves the project's range. Look with fvs_frames before rendering.
 - Never invent clip numbers, voices, templates or assets: use the ones listed here and \
 in fvs_library_scan.
 - Every error tells you what went wrong and how to fix it; follow the fix.

@@ -11,7 +11,7 @@ from fvs.compile.compiler import Inputs
 from fvs.errors import FvsError
 from fvs.see import listen as ears
 from fvs.see.images import SAFE_COLOUR, draw_safe_zone, grid
-from fvs.see.service import pick_times
+from fvs.see.service import pick_times, zoom_part
 from fvs.see.stills import motion_time, segment_at, still_args
 from fvs.settings import SafeZoneSettings
 from fvs.spec.models import EditSpec
@@ -209,3 +209,11 @@ def test_a_word_with_an_apostrophe_stays_one_word() -> None:
     assert d["script_words"] == 5 and d["match"] == 1.0
     assert d["changed"][0]["expected"] == "delmont's" and d["changed"][0]["sounds_alike"]
 
+
+def test_the_part_to_enlarge_must_lie_inside_the_frame() -> None:
+    assert zoom_part(None) is None
+    assert zoom_part([0.3, 0.4, 0.4, 0.2]) == (0.3, 0.4, 0.4, 0.2)
+    for bad in ([0.3, 0.4, 0.4], [0.8, 0.4, 0.4, 0.2], [0.3, 0.9, 0.4, 0.2], [0, 0, 0, 0.5],
+                [-0.1, 0, 0.5, 0.5]):
+        with pytest.raises(FvsError):
+            zoom_part(bad)

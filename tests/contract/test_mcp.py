@@ -36,7 +36,7 @@ P1_TOOLS = {"fvs_guide", "fvs_library_scan", "fvs_project_create", "fvs_project_
           "fvs_job_get", "fvs_job_cancel", "fvs_settings", "fvs_projects_list",
           "fvs_project_review", "fvs_project_restore", "fvs_batch_run", "fvs_assets_list",
           "fvs_asset_import"}
-TOOLS = P1_TOOLS | {"fvs_inspiration"}  # INS-1–3, added in P2
+TOOLS = P1_TOOLS | {"fvs_inspiration", "fvs_clip_marks"}  # added in P2
 
 
 @pytest.fixture
@@ -348,3 +348,20 @@ def test_guidelines_are_read_saved_and_followed_over_mcp(client: TestClient,
     assert made["structuredContent"]["projects"][0]["guideline"] == "storytime"
     wrong = call(client, "fvs_project_create", {"clips": [add_clip(mcore)], "guideline": 5})
     assert error_of(wrong)["code"] == "NOT_FOUND" and "1 (storytime)" in error_of(wrong)["fix"]
+
+
+def test_clips_are_marked_and_a_project_is_made_from_a_range_over_mcp(client: TestClient,
+                                                                       mcore: Core) -> None:
+    n = add_clip(mcore, duration_s=90)
+    marked = call(client, "fvs_clip_marks", {"clip": n, "set": [
+        {"name": "the pour", "at": 31.4}, {"name": "second", "from": 40, "to": 82}]})
+    assert [m["name"] for m in marked["structuredContent"]["marks"]] == ["the pour", "second"]
+    made = call(client, "fvs_project_create", {"clips": [n], "range": "second"})
+    number = made["structuredContent"]["projects"][0]["number"]
+    got = call(client, "fvs_project_get", {"project": number, "parts": ["script"]})
+    assert got["structuredContent"]["clips"][0]["range"] == {
+        "name": "second", "from": 40.0, "to": 82.0}
+    listed = call(client, "fvs_library_scan", {"cursor": 0})["structuredContent"]["clips"]
+    assert listed[0]["marks"][1]["projects"] == [number]
+    bad = error_of(call(client, "fvs_clip_marks", {"clip": n, "set": [{"name": "x"}]}))
+    assert bad["code"] == "SPEC_INVALID" and bad["example"]

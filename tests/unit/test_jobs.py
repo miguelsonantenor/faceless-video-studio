@@ -178,13 +178,13 @@ def test_idle_workers_sleep_instead_of_polling(running: Core,
     claims: list[float] = []
     real = running.jobs._claim
 
-    def counting() -> dict | None:
+    def counting(only: frozenset[str] | None = None) -> dict | None:
         claims.append(time.monotonic())
-        return real()
+        return real(only)
 
     monkeypatch.setattr(running.jobs, "_claim", counting)
     time.sleep(2.5)  # long enough for the old 1 s polling to show up several times
-    assert len(claims) <= running.jobs.n_workers  # at most one late wake-up each
+    assert len(claims) <= running.jobs.n_workers + 1  # at most one late wake-up each
     job = running.jobs.submit("echo", {"x": 1})  # and a new job still starts at once
     wait_for(lambda: _state(running, job["id"]) == "done", timeout=5)
 
@@ -207,3 +207,33 @@ def test_a_cancel_ends_the_rest_at_once(core: Core) -> None:
     with pytest.raises(JobCancelled):
         ctx.rest(20.0)
     assert time.monotonic() - began < 2.0
+
+
+def test_a_voiceover_does_not_wait_behind_heavy_work(home: Path) -> None:
+    core = Core.open(home)
+    release, order = threading.Event(), []
+
+    def heavy(ctx: JobContext) -> dict:
+        release.wait(5)
+        order.append("render")
+        return {}
+
+    def voice(ctx: JobContext) -> dict:
+        order.append("voice")
+        return {}
+
+    jobs = JobQueue(core.db, core.bus, core.activity, workers=1,
+                    workspace=core.config.folders.expanded().workspace)
+    jobs.register("render", heavy)
+    jobs.register("voice", voice)
+    jobs.start()
+    try:
+        first, second = jobs.submit("render", {}), jobs.submit("render", {})
+        spoken = jobs.submit("voice", {})
+        wait_for(lambda: _state(core, spoken["id"]) == "done")
+        assert order == ["voice"] and _state(core, second["id"]) == "queued"
+        release.set()
+        wait_for(lambda: _state(core, first["id"]) == _state(core, second["id"]) == "done")
+    finally:
+        release.set()
+        jobs.stop()

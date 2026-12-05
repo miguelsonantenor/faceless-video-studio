@@ -11,7 +11,8 @@ The voiceover's sentence timings define the output timeline:
 3. Segments follow each other with no gap or overlap and cover the whole timeline. A
    fade of s seconds starts s before the segment's start, overlapping the previous one.
 4. A segment's source runs ``in`` to ``in + length × speed``. If that passes the clip's
-   end, ``fit`` decides: error, slow (≥ 0.8×), hold_last or loop.
+   end, ``fit`` decides: error, slow (≥ 0.8×), hold_last or loop. With ``show`` the
+   ``in`` is worked out so that a moment of the clip is on screen at a chosen time.
 5. Every boundary is snapped to the 30 fps frame grid.
 6. Rules: hook ≤ 8 words, caption style and music asset exist, override words exist,
    cover inside the video, total within ``output.max_seconds``.
@@ -44,6 +45,8 @@ class Context:
     caption_styles: set[str]
     assets: dict[str, dict[str, Any]] = field(default_factory=dict)  # music by name and ID
     script_hook: str | None = None
+    # each clip's marked moments: clip number -> name in lower case -> clip time
+    moments: dict[int, dict[str, float]] = field(default_factory=dict)
 
     def clip_number(self, ref: int | str) -> int | None:
         text = str(ref).strip().lstrip("#")
@@ -108,12 +111,49 @@ class _Resolver:
             return cursor, cursor + cue.seconds, f"{cue.seconds:g} s"
         return cursor, self.end, "the rest of the video"
 
-    def _fit(self, k: int, seg: Any, number: int, length: float, what: str
+    def _in(self, k: int, seg: Any, number: int, video_start: float, end: float
+            ) -> tuple[float, float | None]:
+        """(the clip time the segment starts at, how long after its start the shown
+        moment comes, or None without ``show``)."""
+        show, path = seg.show, f"timeline.segments[{k}]"
+        if show is None:
+            return seg.in_, None
+        if seg.in_:
+            self.error(f"{path}.in", '"in" and "show" both say where the clip starts.',
+                       'Leave out "in" when using "show".')
+        moment = show.moment
+        if show.mark is not None:
+            known = self.ctx.moments.get(number, {})
+            moment = known.get(show.mark.strip().lower())
+            if moment is None:
+                have = ", ".join(repr(n) for n in sorted(known)) or "none"
+                self.error(f"{path}.show.mark", f"clip #{number} has no moment called "
+                           f"{show.mark!r} (it has: {have}).",
+                           "Add it with fvs_clip_marks, or give the clip time as "
+                           "show.moment.")
+                return 0.0, None
+        lead = show.after if show.after is not None else round(show.at - video_start, 4)
+        length = end - video_start
+        if not 0 <= lead < length:
+            self.error(f"{path}.show", f"this segment is on screen from {video_start:.2f} to "
+                       f"{end:.2f} s, so the moment cannot show {lead:.2f} s after it starts.",
+                       f"Use an at from {video_start:.2f} to below {end:.2f} (after from 0 "
+                       f"to below {length:.2f}), or cue the segment differently.")
+            return 0.0, None
+        if moment < lead:
+            self.error(f"{path}.show", f"the moment is {moment:g} s into clip #{number}, so "
+                       f"it cannot show {lead:.2f} s after the segment starts.",
+                       f"Use an after of at most {moment:g} (an at of at most "
+                       f"{video_start + moment:.2f}).")
+            return 0.0, None
+        return round(moment - lead, 3), lead
+
+    def _fit(self, k: int, start: float, fit: str, number: int, length: float, what: str
              ) -> tuple[float, float, float, bool]:
-        """(src_out, speed, hold_s, loop) for a segment of ``length`` output seconds."""
+        """(src_out, speed, hold_s, loop) for a segment of ``length`` output seconds that
+        starts ``start`` seconds into its clip."""
         clip = self.ctx.clips[number]
         duration = float(clip["duration_s"] or 0)
-        start = seg.in_
         path = f"timeline.segments[{k}]"
         if start >= duration:
             self.error(f"{path}.in", f"in {start:g} s is at or past the end of clip "
@@ -123,11 +163,11 @@ class _Resolver:
         have = duration - start
         if length <= have + 1e-6:
             return round(start + length, 4), 1.0, 0.0, False
-        if seg.fit == "slow" and have / length >= MIN_SPEED:
+        if fit == "slow" and have / length >= MIN_SPEED:
             return duration, round(have / length, 4), 0.0, False
-        if seg.fit == "hold_last":
+        if fit == "hold_last":
             return duration, 1.0, round(length - have, 4), False
-        if seg.fit == "loop":
+        if fit == "loop":
             return duration, 1.0, 0.0, True
         options = []
         if duration >= length:
@@ -139,7 +179,7 @@ class _Resolver:
         verb = "need" if what.startswith(("sentences", "words")) else "needs"
         problem = (f"clip #{number} has {have:.1f} s left after {start:g} s but {what} "
                    f"{verb} {length:.1f} s.")
-        if seg.fit == "slow":
+        if fit == "slow":
             problem += f" Slowing to {have / length:.2f}× would be below the {MIN_SPEED}× limit."
         self.error(path, problem, ("; ".join(options) + ".").capitalize())
         return duration, 1.0, 0.0, False
@@ -185,16 +225,26 @@ class _Resolver:
                 fade = 0.0
             video_start = snap(start - fade)
             length = round(end - video_start, 4)
-            src_out, speed, hold, loop = self._fit(k, seg, number, length, what)
+            src_in, lead = self._in(k, seg, number, video_start, end)
+            src_out, speed, hold, loop = self._fit(k, src_in, seg.fit, number, length, what)
             if end - start < 0.4:
                 self.warnings.append(f"{path} lasts only {end - start:.2f} s.")
+            clip = self.ctx.clips[number]
+            if clip.get("range_to") is not None and (
+                    src_in < clip["range_from"] - 0.05 or src_out > clip["range_to"] + 0.05):
+                self.warnings.append(
+                    f"{path} shows clip #{number} at {round(src_in, 2):g}–"
+                    f"{round(src_out, 2):g} s, outside the "
+                    f"range this project is made from, {clip['mark']!r} "
+                    f"({clip['range_from']:g}–{clip['range_to']:g} s).")
             spoken = [s for s, (a, b) in zip(self.sentences, self.slots, strict=True)
                       if a < end - HALF_FRAME and b > start + HALF_FRAME]
             out.append({
                 "index": k, "clip": number, "clip_id": self.ctx.clips[number]["id"],
                 "out_start": start, "out_end": end, "video_start": video_start,
-                "src_in": seg.in_, "src_out": src_out, "speed": speed, "hold_s": hold,
+                "src_in": src_in, "src_out": src_out, "speed": speed, "hold_s": hold,
                 "loop": loop, "motion": seg.motion,
+                **({} if lead is None else {"moment_at": snap(video_start + lead / speed)}),
                 "transition_in": {"type": "fade" if fade else "cut", "seconds": fade},
                 "sentences": [s["i"] for s in spoken],
                 "text": " ".join(s["spoken"] for s in spoken),

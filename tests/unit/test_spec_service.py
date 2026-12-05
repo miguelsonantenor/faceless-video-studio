@@ -84,6 +84,22 @@ def test_dry_run_returns_problems_and_saves_nothing(core: Core, proj: dict) -> N
     assert (row["spec_v"], row["state"]) == (None, "voiced")
 
 
+def test_a_segment_through_fast_movement_gets_a_warning(core: Core, proj: dict) -> None:
+    """EDT-3: the save says when a shot runs through an in-between moment of its clip."""
+    assert core.specs.save(1, spec=SPEC, dry_run=True)["warnings"] == []  # not measured yet
+    clip = core.projects.clips(core.projects.get_row(1)["id"])[0]
+    moved = [1.0] * 80
+    moved[24:30] = [8.0] * 6  # 6.0–7.5 s of the clip
+    core.analyzer._write(clip, "shots.json", {"movement": moved})
+    (warning,) = core.specs.save(1, spec=SPEC, dry_run=True)["warnings"]
+    assert warning.startswith("timeline.segments[1] shows clip #1 from 5 to 8.4 s, through "
+                              "fast movement at 6–7.5 s.")
+    assert warning.endswith("Steady for that long: 0–6 s.")
+    calm = merge_patch(SPEC, {"timeline": {"segments": [
+        SPEC["timeline"]["segments"][0], {"clip": 1, "in": 8, "cue": {"until": "end"}}]}})
+    assert core.specs.save(1, spec=calm)["warnings"] == []
+
+
 def test_schema_errors_come_back_with_paths(core: Core, proj: dict) -> None:
     with pytest.raises(FvsError) as info:
         core.specs.save(1, spec={**SPEC, "captions": {"mode": "karaoke"}})

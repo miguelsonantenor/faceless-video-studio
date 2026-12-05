@@ -23,6 +23,7 @@ from fvs.inspiration import Inspiration
 from fvs.jobs import JobQueue
 from fvs.library import Library
 from fvs.logs import configure_logging, get_logger, register_secret
+from fvs.marks import Marks
 from fvs.pathguard import PathGuard
 from fvs.plan.planner import Planner
 from fvs.projects import Projects
@@ -61,6 +62,7 @@ class Core:
     whisper: Whisper
     analyzer: Analyzer
     analysis: AnalysisService
+    marks: Marks
     projects: Projects
     profiles: VoiceProfiles
     scripts: ScriptService
@@ -111,6 +113,7 @@ class Core:
         analyzer = Analyzer(folders.workspace / "cache", whisper)
         analysis = AnalysisService(library, analyzer, jobs, activity)
         projects = Projects(db, library, activity, folders.workspace)
+        marks = Marks(db, library, activity)
         profiles = VoiceProfiles(db, activity)
         profiles.seed()
         scripts = ScriptService(db, projects, profiles, settings, activity)
@@ -127,7 +130,8 @@ class Core:
         templates = Templates(db)
         templates.seed()
         specs = SpecService(db, projects=projects, scripts=scripts, voice=voice,
-                            templates=templates, activity=activity, settings=settings)
+                            templates=templates, activity=activity, settings=settings,
+                            analyzer=analyzer, marks=marks)
         inspiration = Inspiration(db, folder=folders.inspiration,
                                   cache_root=folders.workspace / "cache" / "inspiration",
                                   analyzer=analyzer, jobs=jobs, settings=settings,
@@ -157,7 +161,7 @@ class Core:
         assets = AssetService(db, guard, activity, folders.assets)
         return cls(home=home, config=config, token=token, db=db, bus=bus, activity=activity,
                    settings=settings, jobs=jobs, guard=guard, library=library,
-                   whisper=whisper, analyzer=analyzer, analysis=analysis,
+                   whisper=whisper, analyzer=analyzer, analysis=analysis, marks=marks,
                    projects=projects, profiles=profiles, scripts=scripts, budget=budget,
                    voice=voice, templates=templates, specs=specs, planner=planner,
                    renders=renders, perception=perception, reviews=reviews, exporter=exporter,

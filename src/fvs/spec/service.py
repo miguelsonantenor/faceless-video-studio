@@ -19,8 +19,11 @@ from typing import Any
 from pydantic import ValidationError
 
 from fvs.activity import ActivityLog, Source
+from fvs.analyze.analyzer import Analyzer
+from fvs.analyze.shots import crossed, steady_for
 from fvs.atomic import write_text_atomic
 from fvs.errors import ErrorCode, FvsError
+from fvs.marks import Marks
 from fvs.projects import Projects, next_state
 from fvs.script.service import ScriptService
 from fvs.settings import SettingsService
@@ -51,7 +54,8 @@ def merge_patch(target: Any, patch: Any) -> Any:
 class SpecService:
     def __init__(self, db: Database, *, projects: Projects, scripts: ScriptService,
                  voice: VoiceService, templates: Templates, activity: ActivityLog,
-                 settings: SettingsService | None = None) -> None:
+                 settings: SettingsService | None = None,
+                 analyzer: Analyzer | None = None, marks: Marks | None = None) -> None:
         self.db = db
         self.projects = projects
         self.scripts = scripts
@@ -59,6 +63,8 @@ class SpecService:
         self.templates = templates
         self.activity = activity
         self.settings = settings  # for the output frame rate, part of every hash
+        self.analyzer = analyzer  # for warnings about what the clips show
+        self.marks = marks  # the clips' named moments, for segments that show one
 
     # ---- reading ---------------------------------------------------------------------
 
@@ -76,9 +82,13 @@ class SpecService:
         with self.db.connect() as conn:
             assets = [dict(r) for r in conn.execute(
                 "SELECT * FROM assets WHERE kind = 'music'")]
+        clips = {c["number"]: c for c in self.projects.clips(proj["id"])}
+        marked = self.marks.of([c["id"] for c in clips.values()]) if self.marks else {}
         return Context(
             timings=self.voice.timings(proj),
-            clips={c["number"]: c for c in self.projects.clips(proj["id"])},
+            clips=clips,
+            moments={n: {m["name"].lower(): m["at"] for m in marked.get(c["id"], [])
+                         if "at" in m} for n, c in clips.items()},
             caption_styles=set(self.templates.caption_styles()),
             assets={**{a["name"]: a for a in assets}, **{a["id"]: a for a in assets}},
             script_hook=self.scripts.current(proj)["hook"])
@@ -109,7 +119,33 @@ class SpecService:
                            details=details) from None
         ctx = self.context(proj)
         timeline = resolve(spec, ctx)
+        timeline["warnings"] += self._fast_movement(ctx, timeline)
         return spec, timeline, self._hash(spec, ctx, timeline), ctx
+
+    def _fast_movement(self, ctx: Context, timeline: dict[str, Any]) -> list[str]:
+        """A warning for each segment that runs through fast movement in its clip; only
+        clips already measured (fvs_clip_inspect) are looked at."""
+        if self.analyzer is None:
+            return []
+        out: list[str] = []
+        known: dict[int, dict[str, Any] | None] = {}
+        for seg in timeline["segments"]:
+            n = seg["clip"]
+            if n not in known:
+                known[n] = self.analyzer.shots(ctx.clips[n])
+            shots = known[n]
+            through = crossed(shots["fast"], seg["src_in"], seg["src_out"]) if shots else []
+            if not through:
+                continue
+            spans = ", ".join(f"{f['start']:g}–{f['end']:g} s" for f in through)
+            calm = steady_for(shots["steady"], seg["src_in"], seg["src_out"] - seg["src_in"])
+            hint = (f" Steady for that long: {calm['start']:g}–{calm['end']:g} s."
+                    if calm else "")
+            out.append(f"timeline.segments[{seg['index']}] shows clip #{n} from "
+                       f"{round(seg['src_in'], 2):g} to {round(seg['src_out'], 2):g} s, "
+                       "through fast movement "
+                       f"at {spans}. Look at it with fvs_frames, or move the in.{hint}")
+        return out
 
     def _hash(self, spec: EditSpec, ctx: Context, timeline: dict[str, Any]) -> str:
         used = sorted({s["clip"] for s in timeline["segments"]})
@@ -123,6 +159,9 @@ class SpecService:
                       if music is not None else None),
             "caption_style": self.templates.caption_styles().get(spec.captions.style),
         }
+        shown = [s["src_in"] for s in timeline["segments"] if "moment_at" in s]
+        if shown:  # a mark that moved is another video, though the spec reads the same
+            inputs["shown"] = shown
         blob = json.dumps({"spec": spec.dump(), "inputs": inputs}, sort_keys=True,
                           separators=(",", ":"), ensure_ascii=False)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:32]

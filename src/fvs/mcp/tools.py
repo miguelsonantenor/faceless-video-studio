@@ -155,6 +155,10 @@ def library_scan(core: Core, a: ScanArgs) -> dict[str, Any]:
     result = core.library.scan(a.folder, subfolders=a.subfolders) if a.cursor is None \
         else None
     page = core.library.list(cursor=a.cursor or 0, limit=PAGE_SIZE)
+    marked = core.marks.of([c["id"] for c in page["items"]])
+    for c in page["items"]:
+        if c["id"] in marked:
+            c["marks"] = marked[c["id"]]
     out = {"clips": page["items"], "next_cursor": page["next_cursor"]}
     if result is not None:
         out |= {"new": [c["number"] for c in result.new], "known": result.known,
@@ -177,6 +181,8 @@ class CreateArgs(Args):
     guideline: Ref | None = Field(None, description="The written guideline the video "
                                                     "follows: its number or its set "
                                                     "name, from fvs_guide")
+    range: str | None = Field(None, description="Make the video from this marked range of "
+                                                "the clip (one clip; see fvs_clip_marks)")
 
 
 def project_create(core: Core, a: CreateArgs) -> dict[str, Any]:
@@ -184,7 +190,7 @@ def project_create(core: Core, a: CreateArgs) -> dict[str, Any]:
     follows = None if a.guideline is None else core.inspiration.with_guideline(a.guideline)
     made = [core.projects.create(clips=g, title=a.title if len(groups) == 1 else None,
                                  series=a.series, part=a.part, template=a.template,
-                                 guideline=follows)
+                                 guideline=follows, range_name=a.range)
             for g in groups]
     nums = ", ".join(f"#{p['number']}" for p in made)
     return {"projects": made, "summary": f"Created project(s) {nums}."}
@@ -221,7 +227,10 @@ def project_get(core: Core, a: ProjectGetArgs) -> dict[str, Any]:
     out: dict[str, Any] = {"project": project_public(proj),
                            "state_label": STATE_LABELS[proj["state"]],
                            "clips": [{"number": c["number"], "file_name": c["file_name"],
-                                      "duration_s": c["duration_s"]}
+                                      "duration_s": c["duration_s"],
+                                      **({"range": {"name": c["mark"], "from": c["range_from"],
+                                                    "to": c["range_to"]}}
+                                         if c["range_to"] is not None else {})}
                                      for c in core.projects.clips(proj["id"])]}
     if "script" in want and proj["script_v"]:
         out["script"] = core.scripts.current(proj)
@@ -271,12 +280,26 @@ class InspectArgs(Args):
     clip: Ref = _ref_field("Clip")
     extras: list[Literal[EXTRAS]] | None = Field(
         None, description="Which analyses; default all (scenes, transcript, loudness, "
-                          "black_frozen)")
+                          "black_frozen, shots)")
     response_format: Format = "concise"
+
+
+class MarksArgs(Args):
+    clip: Ref = _ref_field("Clip")
+    set: list[dict[str, Any]] | None = Field(
+        None, description='Marks to add or replace by name: {"name", "at"} for a moment, '
+                          '{"name", "from", "to"} for a range; "note" is optional. Times '
+                          "are seconds in the clip")
+    remove: list[str] | None = Field(None, description="Names of marks to delete")
+
+
+def clip_marks(core: Core, a: MarksArgs) -> dict[str, Any]:
+    return core.marks.save(a.clip, set_=a.set, remove=a.remove)
 
 
 def clip_inspect(core: Core, a: InspectArgs) -> Seen:
     result = core.analysis.inspect(a.clip, a.extras)
+    result["marks"] = core.marks.of([result["clip"]["id"]]).get(result["clip"]["id"], [])
     sheet = result.get("contact_sheet")
     images = [Path(sheet["path"]).read_bytes()] if sheet and Path(sheet["path"]).exists() \
         else []
@@ -307,12 +330,17 @@ class FramesArgs(Args):
     captions: bool = Field(True, description="Draw captions on spec stills")
     spec: dict[str, Any] | None = Field(None, description="A draft Edit Spec to draw "
                                                           "instead of the saved one")
+    zoom: list[float] | None = Field(
+        None, description="For source clip: enlarge one part of the frame, [x, y, w, h] as "
+                          "shares of the frame from the top left, e.g. [0.3, 0.4, 0.4, "
+                          "0.2]. Use it to read a label or small print")
 
 
 def frames(core: Core, a: FramesArgs) -> Seen:
     return core.perception.frames(source=a.source, clip=a.clip, project=a.project,
                                   times=a.times, start=a.start, end=a.end, count=a.count,
-                                  safe_zone=a.safe_zone, captions=a.captions, spec=a.spec)
+                                  safe_zone=a.safe_zone, captions=a.captions, spec=a.spec,
+                                  zoom=a.zoom)
 
 
 class StoryboardArgs(Args):
@@ -597,10 +625,20 @@ def build_registry() -> Registry:
                "sound. Call before creating projects. Lists 20 clips per page; pass "
                "next_cursor to read on. Free.", ScanArgs, library_scan, idempotent=True,
                example='{"subfolders": false}'))
+    r.add(Tool("fvs_clip_marks", "Mark a clip", "Name moments and ranges of a clip, and "
+               "list them (call with only clip). A moment is one time, such as the instant "
+               "something happens: an Edit Spec segment can show it by name at a chosen "
+               "time of the video (show). A range is one part of a long recording that "
+               "holds several videos: create a project from it with fvs_project_create "
+               "(range), and each range lists the projects made from it. Free.", MarksArgs,
+               clip_marks, idempotent=True,
+               example='{"clip": 7, "set": [{"name": "the pour", "at": 31.4}, '
+                       '{"name": "second product", "from": 40, "to": 82}]}'))
     r.add(Tool("fvs_project_create", "Create projects", "Create a project (one video) from "
                "one or more clips; one_per_clip makes one project per clip. Use series and "
-               "part for a multi-part series, and guideline for the written guideline the "
-               "video follows. Returns project numbers. Free.", CreateArgs,
+               "part for a multi-part series, guideline for the written guideline the "
+               "video follows, and range for one marked part of a long clip. Returns "
+               "project numbers. Free.", CreateArgs,
                project_create, example='{"clips": [4, 7, 9], "title": "Volcano facts"}'))
     r.add(Tool("fvs_project_get", "Read a project", "Everything about one project in one "
                "call: state, script, sentence and word timings, Edit Spec, resolved "
@@ -609,6 +647,8 @@ def build_registry() -> Registry:
                idempotent=True, example='{"project": 3}'))
     r.add(Tool("fvs_clip_inspect", "Inspect a clip", "Analyse a clip: details, scenes, "
                "speech in it, loudness, black or frozen parts, and a contact sheet image. "
+               "shots lists where the clip is held steady (build the cut from these) and "
+               "where the picture moves fast (in-between moments to keep out). "
                "Cached after the first time. If it returns a job_id, wait with fvs_job_get "
                "and call again. Free.", InspectArgs, clip_inspect, read_only=True,
                idempotent=True, images=True, example='{"clip": 7}'))
@@ -616,7 +656,8 @@ def build_registry() -> Registry:
                "count frames over start-end) from a clip, a render, or the Edit Spec "
                "(source spec draws the edit without rendering, so use it before "
                "rendering). Up to 6 frames come back as separate images, more as one "
-               "sheet. safe_zone draws the area captions must stay in. Free.", FramesArgs,
+               "sheet. safe_zone draws the area captions must stay in. zoom enlarges one "
+               "part of a clip's frame, to read a label or small print. Free.", FramesArgs,
                frames, read_only=True, idempotent=True, images=True,
                example='{"source": "render", "project": 3, "times": [0.5, 4.2], '
                        '"safe_zone": true}'))

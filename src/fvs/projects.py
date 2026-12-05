@@ -193,9 +193,10 @@ class Projects:
     def create(self, *, clips: list[int | str], title: str | None = None,
                series: str | None = None, part: int | None = None,
                template: str | None = None, guideline: str | None = None,
-               source: Source = "claude") -> dict[str, Any]:
+               range_name: str | None = None, source: Source = "claude") -> dict[str, Any]:
         """One project from one or more clips (PRJ-1, PRJ-2, PRJ-3). ``guideline`` is the
-        inspiration set whose written guideline the video follows, when one is named."""
+        inspiration set whose written guideline the video follows, when one is named;
+        ``range_name`` is the marked range of its one clip the video is made from."""
         if not clips:
             raise FvsError(ErrorCode.NOT_FOUND, "A project needs at least one clip.",
                            "Pass the clip numbers from fvs_library_scan, e.g. clips=[3].")
@@ -203,7 +204,20 @@ class Projects:
         ids = list(dict.fromkeys(r["id"] for r in rows))
         title = (title or title_from_name(rows[0]["file_name"])).strip()
         at = now_iso()
+        if range_name is not None and len(ids) != 1:
+            raise FvsError(ErrorCode.SPEC_INVALID, "A range belongs to one clip.",
+                           "Make the project from one clip, or leave the range out.")
         with self.db.transaction() as conn:
+            if range_name is not None:
+                found = conn.execute(
+                    "SELECT name FROM clip_marks WHERE clip_id = ? AND name = ? "
+                    "AND end_s IS NOT NULL", (ids[0], range_name.strip())).fetchone()
+                if found is None:
+                    raise FvsError(
+                        ErrorCode.NOT_FOUND,
+                        f"Clip #{rows[0]['number']} has no range called {range_name!r}.",
+                        "List its marks with fvs_clip_marks, or add the range there first.")
+                range_name = found["name"]
             number = conn.execute(
                 "SELECT COALESCE(MAX(number), 0) + 1 FROM projects").fetchone()[0]
             pid = uuid.uuid4().hex
@@ -213,8 +227,8 @@ class Projects:
                 (pid, number, title, slugify(title), series, part, template, guideline,
                  at, at))
             conn.executemany(
-                "INSERT INTO project_clips (project_id, clip_id, position) VALUES (?, ?, ?)",
-                [(pid, cid, i) for i, cid in enumerate(ids)])
+                "INSERT INTO project_clips (project_id, clip_id, position, mark) "
+                "VALUES (?, ?, ?, ?)", [(pid, cid, i, range_name) for i, cid in enumerate(ids)])
             row = dict(conn.execute("SELECT * FROM projects WHERE id = ?", (pid,)).fetchone())
         clip_refs = ", ".join(f"#{r['number']}" for r in rows)
         self.activity.add(f"Created project #{number} “{title}” from clip {clip_refs}.",
@@ -238,9 +252,14 @@ class Projects:
         return dict(row)
 
     def clips(self, project_id: str) -> list[dict[str, Any]]:
+        """The project's clips in order. One the project uses a marked range of also has
+        ``mark``, ``range_from`` and ``range_to``; for the others these are None."""
         with self.db.connect() as conn:
             rows = conn.execute(
-                "SELECT c.* FROM project_clips pc JOIN clips c ON c.id = pc.clip_id "
+                "SELECT c.*, pc.mark AS mark, m.start_s AS range_from, m.end_s AS range_to "
+                "FROM project_clips pc JOIN clips c ON c.id = pc.clip_id "
+                "LEFT JOIN clip_marks m ON m.clip_id = pc.clip_id AND m.name = pc.mark "
+                "AND m.end_s IS NOT NULL "
                 "WHERE pc.project_id = ? ORDER BY pc.position", (project_id,)).fetchall()
         return [dict(r) for r in rows]
 

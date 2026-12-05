@@ -208,9 +208,12 @@ class JobQueue:
         return counts
 
     def start(self) -> None:
+        """The workers, and one more that takes only light work, so a voiceover never
+        waits behind a render."""
         self._stop.clear()
-        for i in range(self.n_workers):
-            t = threading.Thread(target=self._worker, name=f"fvs-worker-{i}", daemon=True)
+        for i, only in enumerate([None] * self.n_workers + [LIGHT_KINDS]):
+            t = threading.Thread(target=self._worker, args=(only,),
+                                 name=f"fvs-worker-{i}", daemon=True)
             t.start()
             self._threads.append(t)
 
@@ -268,7 +271,7 @@ class JobQueue:
         self.bus.publish({"type": "job", "job": job})
         with self._wake:
             self._submitted += 1
-            self._wake.notify()
+            self._wake.notify_all()  # a worker that cannot take this kind must not swallow it
         return job
 
     def get(self, job_id: str) -> dict[str, Any]:
@@ -316,8 +319,8 @@ class JobQueue:
 
     # ---- worker internals ----------------------------------------------------------
 
-    def _claim(self) -> dict[str, Any] | None:
-        kinds = list(self._handlers)
+    def _claim(self, only: frozenset[str] | None = None) -> dict[str, Any] | None:
+        kinds = [k for k in self._handlers if only is None or k in only]
         if not kinds:
             return None
         marks = ",".join("?" * len(kinds))
@@ -337,11 +340,11 @@ class JobQueue:
             claimed = conn.execute("SELECT * FROM jobs WHERE id = ?", (row["id"],)).fetchone()
         return dict(claimed)
 
-    def _worker(self) -> None:
+    def _worker(self, only: frozenset[str] | None = None) -> None:
         while not self._stop.is_set():
             with self._wake:
                 seen = self._submitted  # read before claiming: a submit after it wakes us
-            row = self._claim()
+            row = self._claim(only)
             if row is None:
                 with self._wake:
                     self._wake.wait_for(

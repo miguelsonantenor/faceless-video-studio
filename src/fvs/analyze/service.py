@@ -28,7 +28,7 @@ def normalise_extras(extras: list[str] | set[str] | None) -> frozenset[str]:
             ErrorCode.SPEC_INVALID,
             f"Unknown extras: {', '.join(sorted(unknown))}.",
             f"Use any of: {', '.join(EXTRAS)}.",
-            example='{"clip": 3, "extras": ["scenes", "transcript"]}',
+            example='{"clip": 3, "extras": ["scenes", "shots"]}',
         )
     return frozenset(extras)
 
@@ -43,6 +43,8 @@ def describe(clip: dict[str, Any], result: dict[str, Any]) -> str:
     bad = len(result.get("black") or []) + len(result.get("frozen") or [])
     if result.get("black") is not None and bad:
         parts.append(f"{bad} black or frozen stretch(es)")
+    if result.get("shots") is not None:
+        parts.append(f"{len(result['shots']['steady'])} steady stretch(es)")
     t = result.get("transcript")
     if isinstance(t, dict):
         if t.get("available"):

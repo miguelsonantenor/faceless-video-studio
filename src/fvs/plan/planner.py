@@ -4,8 +4,9 @@
    word-range pieces no longer than the template's ``max_shot_seconds``. The last piece
    runs ``until: end`` so it also covers the tail.
 2. Turn each clip's analysis into usable shots: its scenes, minus black and frozen
-   stretches, at least 0.5 s long. A clip without analysis is analysed now when that is
-   quick, otherwise used as one shot.
+   stretches, at least 0.5 s long, and only inside the range the project is made from
+   when it names one. A clip without analysis is analysed now when that is quick,
+   otherwise used as one shot.
 3. Give each piece a shot long enough for it, least-used first and not from the clip
    just used, so every scene is used once before any is used again. A used part of a
    scene is not used twice. When nothing is long enough, slow a nearly long enough shot
@@ -79,6 +80,9 @@ class Planner:
                          "shot; run fvs_clip_inspect on it for scene-aware choices.")
             scenes = [{"start": 0.0, "end": duration}]
         bad = (found.get("black") or []) + (found.get("frozen") or [])
+        if clip.get("range_to") is not None:  # the project is made from one part of the clip
+            a, z = clip["range_from"], clip["range_to"]
+            bad = [*bad, {"start": 0.0, "end": a}, {"start": z, "end": max(duration, z)}]
         return [{"clip": clip["number"], "start": a, "end": z, "used": 0, "order": i}
                 for i, sc in enumerate(scenes)
                 for a, z in _subtract(sc["start"], sc["end"], bad)]

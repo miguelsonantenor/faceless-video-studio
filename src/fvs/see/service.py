@@ -69,6 +69,18 @@ def _bad(message: str, fix: str, example: str | None = None) -> FvsError:
     return FvsError(ErrorCode.SPEC_INVALID, message, fix, example=example)
 
 
+def zoom_part(zoom: list[float] | None) -> tuple[float, float, float, float] | None:
+    """The part of the frame to enlarge, checked: x, y, w, h as shares of the frame."""
+    if zoom is None:
+        return None
+    x, y, w, h = zoom if len(zoom) == 4 else (0.0, 0.0, 0.0, 0.0)
+    if not (0 <= x < 1 and 0 <= y < 1 and 0.02 <= w <= 1 - x and 0.02 <= h <= 1 - y):
+        raise _bad("zoom must be [x, y, w, h] inside the frame, each from 0 to 1.",
+                   "Give the top left corner and the size of the part to enlarge, as "
+                   "shares of the frame.", example='{"zoom": [0.3, 0.4, 0.4, 0.2]}')
+    return x, y, w, h
+
+
 def pick_times(duration_s: float, times: list[float] | None, start: float | None,
                end: float | None, count: int | None) -> list[float]:
     """Exact times, or ``count`` times spread evenly over ``start``–``end``."""
@@ -194,8 +206,9 @@ class Perception:
                project: int | str | None = None, times: list[float] | None = None,
                start: float | None = None, end: float | None = None,
                count: int | None = None, safe_zone: bool = False, captions: bool = True,
-               spec: dict[str, Any] | None = None,
+               spec: dict[str, Any] | None = None, zoom: list[float] | None = None,
                cancelled: Callable[[], bool] | None = None) -> Seen:
+        part = zoom_part(zoom)
         if source not in SOURCES:
             raise _bad(f"Unknown source {source!r}.", f"Use one of: {', '.join(SOURCES)}.",
                        example='{"source": "render", "project": 3, "times": [0.5, 2]}')
@@ -208,14 +221,19 @@ class Perception:
             row = self.library.get_row(clip)
             ts = pick_times(row["duration_s"] or 0.0, times, start, end, count)
             box = MAX_IMAGE if len(ts) <= SINGLE_FRAMES else 320
-            size = _frame_size(row["width"] or 16, row["height"] or 9, box)
+            size = _frame_size((row["width"] or 16) * (part[2] if part else 1),
+                               (row["height"] or 9) * (part[3] if part else 1), box)
             with ThreadPoolExecutor(max_workers=SINGLE_FRAMES) as pool:
                 got = list(pool.map(lambda t: grab_frame(Path(row["path"]), t, size,
-                                                         cancelled), ts))
+                                                         cancelled, part), ts))
             images = [g or Image.new("RGB", size, (60, 0, 0)) for g in got]
             info["clip"] = row["number"]
             if safe_zone:
                 notes.append("The safe zone is drawn only on 9:16 output (render or spec).")
+        elif part:
+            raise _bad("zoom works on a clip only.", "Use source \"clip\" with zoom, or "
+                       "leave zoom out.", example='{"source": "clip", "clip": 7, "times": '
+                       '[12.5], "zoom": [0.3, 0.4, 0.4, 0.2]}')
         else:
             proj = self._project(project)
             info["project"] = proj["number"]
