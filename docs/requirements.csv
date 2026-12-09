@@ -74,7 +74,7 @@ OVL-4,Cover text,Should,P2
 OVL-5,"Image overlays from the project's own assets, such as a screenshot card",Should,P2
 OVL-6,Progress bar and end card,Could,P5
 RND-1,Turn an Edit Spec into FFmpeg commands inside the engine; never accept FFmpeg arguments from Claude,Must,P1
-RND-2,"Make one render per spec version: 1080×1920, 30 fps, H.264 High, yuv420p, AAC 48 kHz, fast-start. The reviewed render is the file that is exported",Must,P1
+RND-2,"Make one render per spec version: 1080×1920 in the clips' own frame rate, codec, bit depth and colour (H.264 or HEVC; HDR clips stay 10-bit HDR), at constant, visually lossless quality, AAC 48 kHz, fast-start. The reviewed render is the file that is exported",Must,P1
 RND-3,"Run renders as background jobs with live progress, and let them be cancelled",Must,P1
 RND-4,"Log the exact command, the end of FFmpeg's error output and the time taken",Must,P1
 RND-5,Reuse an existing render when the spec hash and inputs are the same,Should,P1

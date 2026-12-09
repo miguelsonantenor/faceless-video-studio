@@ -283,7 +283,7 @@ There are 99 functional requirements in 15 groups. Priority uses MoSCoW: Must, S
 | ID | Requirement | Priority | Phase |
 | --- | --- | --- | --- |
 | RND-1 | Turn an Edit Spec into FFmpeg commands inside the engine; never accept FFmpeg arguments from Claude | Must | P1 |
-| RND-2 | Make one render per spec version: 1080×1920, 30 fps, H.264 High, yuv420p, AAC 48 kHz, fast-start. The reviewed render is the file that is exported | Must | P1 |
+| RND-2 | Make one render per spec version: 1080×1920 in the clips' own frame rate, codec, bit depth and colour (H.264 or HEVC; HDR clips stay 10-bit HDR), at constant, visually lossless quality, AAC 48 kHz, fast-start. The reviewed render is the file that is exported | Must | P1 |
 | RND-3 | Run renders as background jobs with live progress, and let them be cancelled | Must | P1 |
 | RND-4 | Log the exact command, the end of FFmpeg's error output and the time taken | Must | P1 |
 | RND-5 | Reuse an existing render when the spec hash and inputs are the same | Should | P1 |
@@ -444,7 +444,7 @@ P1 is accepted when all 15 checks below pass on a fixed test set: a landscape cl
 | ID | Criterion | How it is checked | Traces to |
 | --- | --- | --- | --- |
 | AC-1 | `process_folder` turns a folder of 10 clips, including the 7 test clips, into 10 projects In review, with no manual editing | End-to-end run in Claude Desktop | UC-1, PRJ-2, BAT-1 |
-| AC-2 | Every exported file is 1080×1920, 30 fps, H.264 High, yuv420p, AAC 48 kHz, with fast-start, and its package holds the chosen cover frame | ffprobe on every output; cover image present | RND-2, OVL-1 |
+| AC-2 | Every exported file is 1080×1920 with the clips' own frame rate, codec, bit depth and colour, AAC 48 kHz, with fast-start, and its package holds the chosen cover frame | ffprobe on every output; cover image present | RND-2, OVL-1 |
 | AC-3 | Integrated loudness is −14 ± 1 LUFS and true peak is at most −1 dBTP | FFmpeg ebur128 measurement | AUD-3, QA-1 |
 | AC-4 | Caption words appear within 100 ms of the spoken word, and every caption sits inside the safe zone | 20 sampled words against the timings; caption boxes against the safe-zone rectangle | CAP-1, CAP-3 |
 | AC-5 | Original sound and music drop by at least 10 dB while the voice speaks | Loudness in voice and non-voice windows | AUD-2 |

@@ -250,7 +250,7 @@ Scripts use one sentence per line. Markup: `[pause 0.8]` adds 0.1–3 s of silen
 
 6.  **Audio**: voice track; original sound per segment; music from `start_at`, looped, trimmed and faded; ducking with `sidechaincompress` keyed by the voice; `amix`; `loudnorm` in two passes (measure the mixed audio, then apply).
 
-7.  **Output**: 1080×1920, 30 fps, H.264 High, yuv420p, AAC 48 kHz, `+faststart`, with `-progress pipe:1` for live progress.
+7.  **Output**: 1080×1920 in the clips' own frame rate, codec, bit depth and colour, at constant, visually lossless quality (CQ/CRF 17-18, no bitrate target), AAC 48 kHz, `+faststart`, with `-progress pipe:1` for live progress.
 
 For still frames (`fvs_frames` with source `spec`), the same graph runs video-only at 288×512, inside the 512 px image limit of MCP-4, and outputs one frame per requested time. The graph is built with a small typed builder so labels and escaping are always right, and each stage is a module (NFR-M2).
 
