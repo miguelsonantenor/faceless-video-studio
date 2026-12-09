@@ -35,6 +35,7 @@ class Probe:
     color_transfer: str | None = None
     color_primaries: str | None = None
     color_space: str | None = None
+    rate: str | None = None  # the exact frame rate as ffprobe gives it, e.g. 60000/1001
 
     @property
     def orientation(self) -> str:
@@ -108,6 +109,7 @@ def parse_probe(data: dict[str, Any]) -> Probe:
         color_transfer=video.get("color_transfer"),
         color_primaries=video.get("color_primaries"),
         color_space=video.get("color_space"),
+        rate=video.get("r_frame_rate"),
     )
 
 

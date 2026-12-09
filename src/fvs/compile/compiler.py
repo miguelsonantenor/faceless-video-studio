@@ -4,19 +4,18 @@ Stages, each a function so a new edit feature means one schema field and one sta
 change (NFR-M2):
 
 1. Resolve: done by ``fvs.spec.resolve`` before this module is called.
-2. Video per segment: seek and cut at the input, speed, 30 fps, reframe to 1080×1920,
-   slow zoom or pan (scale and crop expressions), loop or hold, exact trim.
+2. Video per segment: seek and cut at the input, speed, the output frame rate, reframe
+   to 1080×1920, slow zoom or pan (scale and crop expressions), loop or hold, exact trim.
 3. Join: ``concat`` for cuts, ``xfade`` for fades.
 4. (P2 overlays.)
 5. Captions and hook: one ASS file, burned in last with ``subtitles``.
 6. Audio: voice; the clips' own sound per segment (mute, duck or keep); music from
    ``start_at``, looped, faded; ducking under the voice; mix; loudness in two passes
    (an audio-only pass measures, the render applies the measured values).
-7. Output: TikTok's 1080×1920 at the clips' own frame rate (24-60 fps, see
-   ``output_fps``), in the clips' own codec, bit depth and colour (``video_format``:
-   HEVC clips stay HEVC, HDR clips stay 10-bit HDR, else H.264 8-bit), AAC 48 kHz, fast
-   start, progress. Cuts sit on
-   the 1/30 s timeline grid, which is also a frame boundary at 60 fps.
+7. Output: TikTok's 1080×1920 in the clips' own settings (``video_format``): their
+   exact frame rate (60000/1001 stays 59.94; else ``output_fps``), codec, bit depth,
+   colour and bitrate (HEVC clips stay HEVC, HDR clips stay 10-bit HDR, else H.264
+   8-bit), AAC 48 kHz, fast start, progress. Cuts sit on the 1/30 s timeline grid.
 
 Ducking uses a volume envelope built from the voiceover's sentence times (0.15 s ramps)
 rather than a compressor keyed by the voice: the times are known exactly, so the drop
@@ -28,6 +27,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +71,7 @@ class Inputs:
     music: dict[str, Any] | None = None  # asset row
     fonts_dir: str | None = None  # relative to the working folder
     encoder: str = CPU_ENCODER  # a key of ENCODER_ARGS
-    fps: int = FPS  # output frame rate, from output_fps
+    fps: int | Fraction = FPS  # output frame rate: the clips' exact one, else output_fps
     video: VideoFormat = SDR_H264  # output codec, bit depth and colour, from video_format
 
 

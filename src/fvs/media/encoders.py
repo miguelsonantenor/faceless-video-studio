@@ -16,6 +16,7 @@ from __future__ import annotations
 import functools
 from collections.abc import Iterable
 from dataclasses import dataclass
+from fractions import Fraction
 
 from fvs.analyze.probe import Probe
 from fvs.errors import FvsError
@@ -78,6 +79,7 @@ class VideoFormat:
     transfer: str | None = None
     matrix: str | None = None
     bitrate: int | None = None  # bits/s: the clips' own, so the quality stays theirs
+    fps: Fraction | None = None  # the clips' exact frame rate, when they share one
 
     @property
     def pix_fmt(self) -> str:
@@ -97,15 +99,29 @@ def video_format(clips: Iterable[Probe]) -> VideoFormat:
         return SDR_H264
     rates = [p.bit_rate for p in probes if p.bit_rate]
     bitrate = max(rates) if rates else None
+    fps = _shared_rate(probes)
     first = probes[0]
     hdr = (first.color_transfer in HDR_TRANSFERS
            and all(p.color_transfer == first.color_transfer for p in probes))
     if hdr:
         return VideoFormat("hevc", True, first.color_primaries or "bt2020",
-                           first.color_transfer, first.color_space or "bt2020nc", bitrate)
+                           first.color_transfer, first.color_space or "bt2020nc", bitrate, fps)
     if all(p.video_codec == "hevc" for p in probes):
-        return VideoFormat("hevc", bitrate=bitrate)
-    return VideoFormat(bitrate=bitrate)
+        return VideoFormat("hevc", bitrate=bitrate, fps=fps)
+    return VideoFormat(bitrate=bitrate, fps=fps)
+
+
+def _shared_rate(probes: list[Probe]) -> Fraction | None:
+    """The clips' exact frame rate (60000/1001 stays 59.94) when they all share one at
+    TikTok's 60 fps or less, else None."""
+    try:
+        rates = {Fraction(p.rate) for p in probes if p.rate}
+    except (ValueError, ZeroDivisionError):
+        return None
+    if len(rates) != 1 or any(not p.rate for p in probes):
+        return None
+    rate = rates.pop()
+    return rate if 0 < rate <= 60 else None
 
 
 def output_args(encoder: str, fmt: VideoFormat) -> list[str]:

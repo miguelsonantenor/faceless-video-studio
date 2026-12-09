@@ -27,7 +27,8 @@ MUSIC = {"id": "a1", "name": "rain", "duration_s": 60.0, "path": "/assets/music/
 
 
 def _plan(measured: dict | None = None, music: dict | None = None, encoder: str = "libx264",
-          video: encoders.VideoFormat = encoders.SDR_H264, **over: object):
+          video: encoders.VideoFormat = encoders.SDR_H264, fps: object = 30,
+          **over: object):
     spec = EditSpec.model_validate({"project": 1, "timeline": {"segments": [
         {"clip": 1, "in": 2, "cue": {"sentences": [1]}, "motion": "zoom_in"},
         {"clip": 2, "in": 1.3, "cue": {"sentences": [2]}, "transition_in": "fade",
@@ -40,7 +41,7 @@ def _plan(measured: dict | None = None, music: dict | None = None, encoder: str 
                     style=CAPTION_STYLES["bold_yellow"], font="Montserrat",
                     safe=SafeZoneSettings(), hook_text="Volcanoes make lightning",
                     fonts_dir="../../assets/fonts", music=music, encoder=encoder,
-                    video=video)
+                    video=video, fps=fps)
     return compile_render(spec, timeline, inputs, ass_name="captions/x.ass",
                           out_name="renders/x.mp4", measured=measured)
 
@@ -123,6 +124,23 @@ def test_the_output_keeps_the_clips_bitrate() -> None:
     assert args[args.index("-maxrate") + 1] == "21000000"
     cq = encoders.output_args("hevc_nvenc", encoders.VideoFormat("hevc"))
     assert "-cq" in cq and cq[cq.index("-b:v") + 1] == "0"
+
+
+def test_the_output_keeps_the_clips_exact_frame_rate() -> None:
+    """59.94 fps phone footage stays 60000/1001, not rounded to 60; mixed or faster
+    clips fall back to output_fps."""
+    from fractions import Fraction
+
+    from fvs.analyze.probe import Probe
+    ntsc = Probe(**{**_probe().__dict__, "rate": "60000/1001"})
+    assert encoders.video_format([ntsc, ntsc]).fps == Fraction(60000, 1001)
+    sixty = Probe(**{**ntsc.__dict__, "rate": "60/1"})
+    assert encoders.video_format([ntsc, sixty]).fps is None
+    assert encoders.video_format([Probe(**{**ntsc.__dict__, "rate": "120/1"})]).fps is None
+    args = _plan(fps=Fraction(60000, 1001)).args
+    assert args[args.index("-r") + 1] == "60000/1001"
+    graph = args[args.index("-filter_complex") + 1]
+    assert "fps=60000/1001" in graph or "fps='60000/1001'" in graph
 
 
 def test_an_hdr_render_works_in_ten_bit() -> None:

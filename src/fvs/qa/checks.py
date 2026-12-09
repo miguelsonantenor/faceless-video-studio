@@ -58,7 +58,7 @@ def _secs(ts: str) -> float:
 # ---- 1. format --------------------------------------------------------------------------
 
 
-def check_format(info: Probe, fps: int = FPS, video: VideoFormat = SDR_H264) -> Check:
+def check_format(info: Probe, fps: float = FPS, video: VideoFormat = SDR_H264) -> Check:
     """The render is 1080×1920 at ``fps`` in the format chosen from the clips."""
     got = (f"{info.video_codec} {info.width}×{info.height} {info.fps:g} fps {info.pix_fmt}, "
            f"{info.audio_codec} {info.sample_rate} Hz")

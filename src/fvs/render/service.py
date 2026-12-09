@@ -223,8 +223,9 @@ class RenderService:
                        safe=settings.safe_zone, hook_text=ctx.script_hook,
                        music=music, fonts_dir=fonts_rel if self.fonts_dir.is_dir() else None,
                        encoder=pick_encoder(settings.performance.device, fmt), video=fmt,
-                       fps=output_fps([c.get("fps") for c in ctx.clips.values()],
-                                      settings.video.frame_rate)),
+                       fps=(fmt.fps if fmt.fps and not settings.video.frame_rate else
+                            output_fps([c.get("fps") for c in ctx.clips.values()],
+                                       settings.video.frame_rate))),
                 [font_warning] if font_warning else [])
 
     def run_job(self, ctx: JobContext) -> dict[str, Any]:
