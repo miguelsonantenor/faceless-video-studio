@@ -111,6 +111,20 @@ def test_output_args_set_profile_pixel_format_and_colour() -> None:
     assert hevc[hevc.index("-profile:v") + 1] == "main" and "-color_trc" not in hevc
 
 
+def test_the_output_keeps_the_clips_bitrate() -> None:
+    """The render is encoded at the clips' own bitrate (the highest of them), so it is
+    saved at the quality it came in at; with no bitrate known, constant quality."""
+    from fvs.analyze.probe import Probe
+    clip = Probe(**{**_probe().__dict__, "bit_rate": 14_000_000})
+    fmt = encoders.video_format([clip, Probe(**{**clip.__dict__, "bit_rate": 12_000_000})])
+    assert fmt.bitrate == 14_000_000
+    args = encoders.output_args("hevc_nvenc", fmt)
+    assert args[args.index("-b:v") + 1] == "14000000" and "-cq" not in args
+    assert args[args.index("-maxrate") + 1] == "21000000"
+    cq = encoders.output_args("hevc_nvenc", encoders.VideoFormat("hevc"))
+    assert "-cq" in cq and cq[cq.index("-b:v") + 1] == "0"
+
+
 def test_an_hdr_render_works_in_ten_bit() -> None:
     hdr = encoders.VideoFormat("hevc", True, "bt2020", "arib-std-b67", "bt2020nc")
     args = _plan(encoder="hevc_nvenc", video=hdr).args

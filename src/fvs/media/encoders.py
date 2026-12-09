@@ -1,8 +1,9 @@
 """Video encoders for renders, and the output format they write (RND-6).
 
-The output keeps the clips' own video properties: HEVC clips give an HEVC video, and HDR
-clips (HLG or PQ, 10-bit, BT.2020) give a 10-bit HDR video with the same colour tags.
-Anything else is H.264, 8-bit, as before.
+The output keeps the clips' own video properties: HEVC clips give an HEVC video, HDR clips
+(HLG or PQ, 10-bit, BT.2020) give a 10-bit HDR video with the same colour tags, and the
+video is encoded at the clips' own bitrate, so it is saved at the quality it came in at.
+Anything else is H.264, 8-bit, as before; with no bitrate known, constant quality.
 
 ``performance.device`` in Settings picks ``gpu`` (the default) or ``cpu``. On ``gpu`` the
 first hardware encoder that passes a short test encode is used, in the order NVIDIA,
@@ -50,6 +51,23 @@ ENCODER_ARGS: dict[str, list[str]] = {
     "hevc_videotoolbox": ["-c:v", "hevc_videotoolbox", "-q:v", "75"],
 }
 
+# The same encoders aimed at a bitrate (the clips' own), for VideoFormat.bitrate.
+BITRATE_BASE: dict[str, list[str]] = {
+    "libx264": ["-c:v", "libx264", "-profile:v", "high", "-preset", "fast"],
+    "h264_nvenc": ["-c:v", "h264_nvenc", "-profile:v", "high", "-preset", "p6",
+                   "-tune", "hq", "-rc", "vbr", "-spatial-aq", "1"],
+    "h264_qsv": ["-c:v", "h264_qsv", "-profile:v", "high", "-preset", "slow"],
+    "h264_amf": ["-c:v", "h264_amf", "-profile:v", "high", "-quality", "quality",
+                 "-rc", "vbr_peak"],
+    "h264_videotoolbox": ["-c:v", "h264_videotoolbox", "-profile:v", "high"],
+    "libx265": ["-c:v", "libx265", "-preset", "fast", "-x265-params", "log-level=error"],
+    "hevc_nvenc": ["-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr",
+                   "-spatial-aq", "1"],
+    "hevc_qsv": ["-c:v", "hevc_qsv", "-preset", "slow"],
+    "hevc_amf": ["-c:v", "hevc_amf", "-quality", "quality", "-rc", "vbr_peak"],
+    "hevc_videotoolbox": ["-c:v", "hevc_videotoolbox"],
+}
+
 
 @dataclass(frozen=True)
 class VideoFormat:
@@ -59,6 +77,7 @@ class VideoFormat:
     primaries: str | None = None  # set only for HDR, copied from the clips
     transfer: str | None = None
     matrix: str | None = None
+    bitrate: int | None = None  # bits/s: the clips' own, so the quality stays theirs
 
     @property
     def pix_fmt(self) -> str:
@@ -76,20 +95,28 @@ def video_format(clips: Iterable[Probe]) -> VideoFormat:
     probes = list(clips)
     if not probes:
         return SDR_H264
+    rates = [p.bit_rate for p in probes if p.bit_rate]
+    bitrate = max(rates) if rates else None
     first = probes[0]
     hdr = (first.color_transfer in HDR_TRANSFERS
            and all(p.color_transfer == first.color_transfer for p in probes))
     if hdr:
         return VideoFormat("hevc", True, first.color_primaries or "bt2020",
-                           first.color_transfer, first.color_space or "bt2020nc")
+                           first.color_transfer, first.color_space or "bt2020nc", bitrate)
     if all(p.video_codec == "hevc" for p in probes):
-        return VideoFormat("hevc")
-    return SDR_H264
+        return VideoFormat("hevc", bitrate=bitrate)
+    return VideoFormat(bitrate=bitrate)
 
 
 def output_args(encoder: str, fmt: VideoFormat) -> list[str]:
-    """Encoder, profile, pixel format and colour tags for one render."""
-    args = list(ENCODER_ARGS[encoder])
+    """Encoder, quality (the clips' bitrate, else constant quality), profile, pixel
+    format and colour tags for one render."""
+    if fmt.bitrate:
+        b = fmt.bitrate
+        args = [*BITRATE_BASE[encoder], "-b:v", str(b), "-maxrate", str(b * 3 // 2),
+                "-bufsize", str(b * 2)]
+    else:
+        args = list(ENCODER_ARGS[encoder])
     if fmt.codec == "hevc":
         args += ["-profile:v", "main10" if fmt.ten_bit else "main", "-tag:v", "hvc1"]
     if fmt.ten_bit:

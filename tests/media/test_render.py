@@ -12,7 +12,7 @@ import pytest
 
 from fvs.analyze.detect import detect
 from fvs.core import Core
-from fvs.media.encoders import ENCODER_ARGS, gpu_encoder
+from fvs.media.encoders import BITRATE_BASE, ENCODER_ARGS, gpu_encoder
 from fvs.qa.checks import caption_events
 from fvs.render import service as render_service
 from fvs.see.listen import clipped_samples
@@ -166,6 +166,7 @@ def test_rnd6_gpu_by_default_and_cpu_when_the_gpu_encode_fails(
     # A GPU encoder that fails: the render is made again on the CPU, with a warning.
     monkeypatch.setattr(render_service, "pick_encoder", lambda device, fmt=None: "h264_nvenc")
     monkeypatch.setitem(ENCODER_ARGS, "h264_nvenc", ["-c:v", "fvs_no_such_encoder"])
+    monkeypatch.setitem(BITRATE_BASE, "h264_nvenc", ["-c:v", "fvs_no_such_encoder"])
     result = _render(rcore, _ready(rcore, ["portrait.mp4"]))
     assert result["encoder"] == "libx264"
     assert any("GPU encoder (h264_nvenc) failed" in w for w in result["warnings"])
