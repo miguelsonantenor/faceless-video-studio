@@ -33,3 +33,12 @@ def test_hdr_is_tone_mapped_for_the_preview_only() -> None:
     assert "tonemap" not in sdr[sdr.index("-vf") + 1]
     assert "tonemap" in hdr[hdr.index("-vf") + 1]
     assert hdr[hdr.index("-c:v") + 1] == "libx264" and "format=yuv420p" in hdr[hdr.index("-vf") + 1]
+
+
+def test_the_copy_keeps_full_size_and_near_lossless_quality() -> None:
+    for info in (_probe(), _probe(pix_fmt="yuv420p10le", color_transfer="arib-std-b67")):
+        args = preview.preview_args(Path("r.mp4"), info, Path("x.mp4"))
+        vf = args[args.index("-vf") + 1]
+        assert "scale" not in vf.replace("zscale", "") and "w=" not in vf
+        assert int(args[args.index("-crf") + 1]) <= 18
+        assert "-r" not in args

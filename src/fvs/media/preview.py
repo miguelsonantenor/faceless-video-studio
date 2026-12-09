@@ -2,9 +2,10 @@
 
 Renders keep the clips' own format: HEVC, and 10-bit HDR for HDR clips. Chromium (and so
 the desktop app) plays HEVC only with hardware decoding, so such a render shows a black
-picture with sound. The player gets a small 8-bit H.264 copy instead, made once and kept
-beside the render; an HDR render is tone-mapped to SDR for it. The export is always the
-render itself, never this copy.
+picture with sound. The player gets an 8-bit H.264 copy instead, at the render's own size
+and near-lossless quality so what the creator checks looks like what exports, made once and
+kept beside the render; an HDR render is tone-mapped to SDR for it. The export is always
+the render itself, never this copy.
 """
 
 from __future__ import annotations
@@ -17,10 +18,11 @@ from fvs.errors import ErrorCode, FvsError
 from fvs.media.encoders import HDR_TRANSFERS
 from fvs.media.tools import run_tool
 
-PREVIEW_SIZE = (720, 1280)
-# HDR (HLG or PQ) to SDR for the preview only: shrink first (the float maths is slow at
-# full size), then linear light, BT.709 primaries and the Hable curve.
-TONEMAP = ("zscale=w={w}:h={h}:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+# H.264 at CRF 18 is visually lossless; the copy keeps the render's size and frame rate.
+PREVIEW_QUALITY = ["-c:v", "libx264", "-preset", "fast", "-crf", "18"]
+# HDR (HLG or PQ) to SDR for the preview only: linear light, BT.709 primaries and the
+# Hable curve.
+TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
            "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
 
 
@@ -34,12 +36,10 @@ def preview_path(render: Path) -> Path:
 
 
 def preview_args(render: Path, info: Probe, out: Path) -> list[str]:
-    w, h = PREVIEW_SIZE
     hdr = info.color_transfer in HDR_TRANSFERS
-    chain = [TONEMAP.format(w=w, h=h) if hdr else f"scale={w}:{h}:flags=bicubic",
-             "format=yuv420p"]
+    chain = [TONEMAP, "format=yuv420p"] if hdr else ["format=yuv420p"]
     return ["-hide_banner", "-loglevel", "error", "-y", "-i", str(render),
-            "-vf", ",".join(chain), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-vf", ",".join(chain), *PREVIEW_QUALITY,
             "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
             "-c:a", "copy", "-movflags", "+faststart", str(out)]
 
