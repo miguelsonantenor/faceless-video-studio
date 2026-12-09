@@ -31,6 +31,7 @@ from fvs.doctor import claude_desktop_config_path
 from fvs.errors import ErrorCode, FvsError
 from fvs.logs import register_secret
 from fvs.mcp.tools import ProjectGetArgs, project_get
+from fvs.media.preview import playable
 from fvs.projects import STATE_LABELS, project_public
 from fvs.runtime import FROZEN, self_command
 from fvs.see.stills import STILL_H, STILL_W
@@ -260,7 +261,9 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
 
     @app.get("/api/renders/{render_id}/video")
     async def video(render_id: str) -> FileResponse:
-        return FileResponse(render_row(render_id)["path"], media_type="video/mp4")
+        # HEVC and HDR renders get an H.264 copy for the player (fvs.media.preview).
+        path = await run(playable, Path(render_row(render_id)["path"]))
+        return FileResponse(path, media_type="video/mp4")
 
     @app.get("/api/renders/{render_id}/sheet.jpg")
     async def sheet(render_id: str) -> FileResponse:

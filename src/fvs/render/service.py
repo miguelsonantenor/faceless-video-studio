@@ -31,6 +31,7 @@ from fvs.errors import ErrorCode, FvsError
 from fvs.jobs import JobCancelled, JobContext, JobQueue, StepContext
 from fvs.logs import get_logger
 from fvs.media.encoders import CPU_ENCODERS, pick_encoder, video_format
+from fvs.media.preview import playable, preview_path
 from fvs.media.tools import Result, run_tool
 from fvs.projects import Projects, next_state
 from fvs.qa.runner import run_qa
@@ -177,7 +178,8 @@ class RenderService:
             conn.executemany("DELETE FROM renders WHERE id = ?", [(r["id"],) for r in rows])
         freed = 0
         for r in rows:
-            for f in (Path(r["path"]), Path(r["path"]).with_suffix(".jpg")):
+            for f in (Path(r["path"]), Path(r["path"]).with_suffix(".jpg"),
+                      preview_path(Path(r["path"]))):
                 if f.is_file():
                     freed += f.stat().st_size
                     f.unlink()
@@ -295,6 +297,10 @@ class RenderService:
                           ass_name=ass_name if plan.ass is not None else None,
                           ass_text=plan.ass, spec=spec, timeline=timeline, inputs=inputs,
                           proj=proj, ctx=ctx)
+        try:  # the player's H.264 copy of an HEVC or HDR render, ready before the page opens
+            playable(final)
+        except FvsError as exc:
+            log.warning("preview_failed", project=proj["number"], error=exc.message)
         seconds = round(time.monotonic() - started, 1)
         render_id = uuid.uuid4().hex
         command_log = {"measure": subprocess.list2cmdline(measure.args),

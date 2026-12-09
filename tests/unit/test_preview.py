@@ -1,0 +1,35 @@
+"""The player's copy of a render (fvs.media.preview)."""
+
+from dataclasses import replace
+from pathlib import Path
+
+from fvs.analyze.probe import Probe
+from fvs.media import preview
+
+
+def _probe(**over: object) -> Probe:
+    base = Probe(duration_s=20.0, start_s=0.0, width=1080, height=1920, rotation=0, fps=59.94,
+                 is_vfr=False, video_codec="hevc", pix_fmt="yuv420p", bit_rate=35_000_000,
+                 has_audio=True, audio_codec="aac", sample_rate=48_000, channels=2,
+                 container="mov,mp4,m4a,3gp,3g2,mj2", color_transfer="bt709")
+    return replace(base, **over)
+
+
+def test_only_h264_8bit_plays_as_is() -> None:
+    assert not preview.needs_preview(_probe(video_codec="h264"))
+    assert preview.needs_preview(_probe())
+    assert preview.needs_preview(_probe(video_codec="h264", pix_fmt="yuv420p10le"))
+
+
+def test_the_copy_sits_beside_the_render() -> None:
+    assert preview.preview_path(Path("r/abc.mp4")) == Path("r/abc.preview.mp4")
+
+
+def test_hdr_is_tone_mapped_for_the_preview_only() -> None:
+    out = Path("x.mp4")
+    sdr = preview.preview_args(Path("r.mp4"), _probe(), out)
+    hdr = preview.preview_args(Path("r.mp4"), _probe(pix_fmt="yuv420p10le",
+                                                    color_transfer="arib-std-b67"), out)
+    assert "tonemap" not in sdr[sdr.index("-vf") + 1]
+    assert "tonemap" in hdr[hdr.index("-vf") + 1]
+    assert hdr[hdr.index("-c:v") + 1] == "libx264" and "format=yuv420p" in hdr[hdr.index("-vf") + 1]
