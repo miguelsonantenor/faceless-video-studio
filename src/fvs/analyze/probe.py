@@ -1,4 +1,4 @@
-"""ANA-1: duration, resolution, frame rate, rotation, codecs, bitrate, sound."""
+"""ANA-1: duration, resolution, frame rate, rotation, codecs, bitrate, colour, sound."""
 
 from __future__ import annotations
 
@@ -31,6 +31,10 @@ class Probe:
     sample_rate: int | None
     channels: int | None
     container: str
+    # The colour tags; an HDR clip has a transfer of arib-std-b67 (HLG) or smpte2084 (PQ).
+    color_transfer: str | None = None
+    color_primaries: str | None = None
+    color_space: str | None = None
 
     @property
     def orientation(self) -> str:
@@ -101,6 +105,9 @@ def parse_probe(data: dict[str, Any]) -> Probe:
         sample_rate=int(audio["sample_rate"]) if audio and audio.get("sample_rate") else None,
         channels=int(audio["channels"]) if audio and audio.get("channels") else None,
         container=fmt.get("format_name", "unknown"),
+        color_transfer=video.get("color_transfer"),
+        color_primaries=video.get("color_primaries"),
+        color_space=video.get("color_space"),
     )
 
 

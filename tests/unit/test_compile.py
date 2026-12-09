@@ -27,7 +27,7 @@ MUSIC = {"id": "a1", "name": "rain", "duration_s": 60.0, "path": "/assets/music/
 
 
 def _plan(measured: dict | None = None, music: dict | None = None, encoder: str = "libx264",
-          **over: object):
+          video: encoders.VideoFormat = encoders.SDR_H264, **over: object):
     spec = EditSpec.model_validate({"project": 1, "timeline": {"segments": [
         {"clip": 1, "in": 2, "cue": {"sentences": [1]}, "motion": "zoom_in"},
         {"clip": 2, "in": 1.3, "cue": {"sentences": [2]}, "transition_in": "fade",
@@ -39,7 +39,8 @@ def _plan(measured: dict | None = None, music: dict | None = None, encoder: str 
     inputs = Inputs(clips=CLIPS, voice_path=Path("voice/v.wav"), timings=TIMINGS,
                     style=CAPTION_STYLES["bold_yellow"], font="Montserrat",
                     safe=SafeZoneSettings(), hook_text="Volcanoes make lightning",
-                    fonts_dir="../../assets/fonts", music=music, encoder=encoder)
+                    fonts_dir="../../assets/fonts", music=music, encoder=encoder,
+                    video=video)
     return compile_render(spec, timeline, inputs, ass_name="captions/x.ass",
                           out_name="renders/x.mp4", measured=measured)
 
@@ -63,11 +64,59 @@ def test_output_frame_rate_follows_the_clips_at_tiktok_rates() -> None:
 
 
 def test_pick_encoder(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(encoders, "gpu_encoder", lambda: "h264_nvenc")
+    monkeypatch.setattr(encoders, "gpu_encoder", lambda fmt: f"{fmt.codec}_nvenc")
     assert encoders.pick_encoder("gpu") == "h264_nvenc"
+    assert encoders.pick_encoder("gpu", encoders.VideoFormat("hevc")) == "hevc_nvenc"
     assert encoders.pick_encoder("cpu") == "libx264"
-    monkeypatch.setattr(encoders, "gpu_encoder", lambda: None)  # no usable GPU encoder
+    assert encoders.pick_encoder("cpu", encoders.VideoFormat("hevc")) == "libx265"
+    monkeypatch.setattr(encoders, "gpu_encoder", lambda fmt: None)  # no usable GPU encoder
     assert encoders.pick_encoder("gpu") == "libx264"
+
+
+def _probe(codec: str = "hevc", transfer: str | None = "bt709", pix: str = "yuv420p"):
+    from fvs.analyze.probe import Probe
+    return Probe(duration_s=5.0, start_s=0, width=1080, height=1920, rotation=0, fps=60.0,
+                 is_vfr=False, video_codec=codec, pix_fmt=pix, bit_rate=None,
+                 has_audio=True, audio_codec="aac", sample_rate=48_000, channels=2,
+                 container="mov,mp4", color_transfer=transfer,
+                 color_primaries="bt2020" if transfer == "arib-std-b67" else "bt709",
+                 color_space="bt2020nc" if transfer == "arib-std-b67" else "bt709")
+
+
+def test_the_output_keeps_the_clips_video_properties() -> None:
+    """HDR clips give a 10-bit HDR video with their colour tags, HEVC clips stay HEVC,
+    anything else is 8-bit H.264."""
+    hlg = _probe(transfer="arib-std-b67", pix="yuv420p10le")
+    hdr = encoders.video_format([hlg, hlg])
+    assert (hdr.codec, hdr.ten_bit, hdr.pix_fmt) == ("hevc", True, "yuv420p10le")
+    assert (hdr.primaries, hdr.transfer, hdr.matrix) == ("bt2020", "arib-std-b67", "bt2020nc")
+    assert encoders.video_format([_probe()]) == encoders.VideoFormat("hevc")
+    assert encoders.video_format([_probe(), _probe("h264")]) == encoders.SDR_H264
+    assert encoders.video_format([hlg, _probe()]).transfer is None  # mixed: not HDR
+    assert encoders.video_format([]) == encoders.SDR_H264
+
+
+def test_output_args_set_profile_pixel_format_and_colour() -> None:
+    hdr = encoders.VideoFormat("hevc", True, "bt2020", "arib-std-b67", "bt2020nc")
+    gpu = encoders.output_args("hevc_nvenc", hdr)
+    assert gpu[gpu.index("-profile:v") + 1] == "main10" and "hvc1" in gpu
+    assert gpu[gpu.index("-pix_fmt") + 1] == "p010le"
+    assert gpu[gpu.index("-color_trc") + 1] == "arib-std-b67"
+    assert gpu[gpu.index("-colorspace") + 1] == "bt2020nc"
+    cpu = encoders.output_args("libx265", hdr)
+    assert cpu[cpu.index("-pix_fmt") + 1] == "yuv420p10le"
+    sdr = encoders.output_args("h264_nvenc", encoders.SDR_H264)
+    assert sdr == [*encoders.ENCODER_ARGS["h264_nvenc"], "-pix_fmt", "yuv420p"]  # as before
+    hevc = encoders.output_args("hevc_nvenc", encoders.VideoFormat("hevc"))
+    assert hevc[hevc.index("-profile:v") + 1] == "main" and "-color_trc" not in hevc
+
+
+def test_an_hdr_render_works_in_ten_bit() -> None:
+    hdr = encoders.VideoFormat("hevc", True, "bt2020", "arib-std-b67", "bt2020nc")
+    args = _plan(encoder="hevc_nvenc", video=hdr).args
+    graph = args[args.index("-filter_complex") + 1]
+    assert "format=yuv420p10le" in graph and "format=yuv420p," not in graph
+    assert args[args.index("-c:v") + 1] == "hevc_nvenc"
 
 
 def test_values_are_quoted_only_when_needed() -> None:

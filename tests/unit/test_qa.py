@@ -30,6 +30,16 @@ def test_format() -> None:
     assert bad.status == "fail" and "720" in bad.measured and bad.fix
 
 
+def test_format_follows_the_clips_hdr_format() -> None:
+    from fvs.media.encoders import VideoFormat
+    hdr = VideoFormat("hevc", True, "bt2020", "arib-std-b67", "bt2020nc")
+    good = Probe(**{**GOOD.__dict__, "video_codec": "hevc", "pix_fmt": "yuv420p10le",
+                    "color_transfer": "arib-std-b67"})
+    assert qa.check_format(good, 30, hdr).status == "pass"
+    flat = qa.check_format(GOOD, 30, hdr)  # an 8-bit H.264 render of HDR clips fails
+    assert flat.status == "fail" and "yuv420p10le arib-std-b67" in flat.limit
+
+
 def test_tail_between_0_3_and_1_s() -> None:
     assert qa.check_tail(5.5, 4.9).status == "pass"
     late = qa.check_tail(7.0, 4.9)

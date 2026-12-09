@@ -17,6 +17,7 @@ import numpy as np
 
 from fvs.analyze.probe import Probe
 from fvs.compile.compiler import FPS, H, W
+from fvs.media.encoders import SDR_H264, VideoFormat
 from fvs.media.tools import run_tool
 from fvs.see.stills import segment_at
 from fvs.settings import SafeZoneSettings
@@ -57,14 +58,17 @@ def _secs(ts: str) -> float:
 # ---- 1. format --------------------------------------------------------------------------
 
 
-def check_format(info: Probe, fps: int = FPS) -> Check:
+def check_format(info: Probe, fps: int = FPS, video: VideoFormat = SDR_H264) -> Check:
+    """The render is 1080×1920 at ``fps`` in the format chosen from the clips."""
     got = (f"{info.video_codec} {info.width}×{info.height} {info.fps:g} fps {info.pix_fmt}, "
            f"{info.audio_codec} {info.sample_rate} Hz")
-    ok = (info.video_codec == "h264" and (info.width, info.height) == (W, H)
-          and abs(info.fps - fps) < 0.01 and info.pix_fmt == "yuv420p"
+    ok = (info.video_codec == video.codec and (info.width, info.height) == (W, H)
+          and abs(info.fps - fps) < 0.01 and info.pix_fmt == video.pix_fmt
+          and (not video.transfer or info.color_transfer == video.transfer)
           and info.audio_codec == "aac" and info.sample_rate == 48_000)
     return Check("format", "Format", "pass" if ok else "fail", got,
-                 f"h264 1080×1920 {fps} fps yuv420p, aac 48000 Hz",
+                 f"{video.codec} 1080×1920 {fps} fps {video.pix_fmt}"
+                 + (f" {video.transfer}" if video.transfer else "") + ", aac 48000 Hz",
                  None if ok else "Render again; if it repeats, run `fvs doctor` to check "
                                  "the FFmpeg build.")
 

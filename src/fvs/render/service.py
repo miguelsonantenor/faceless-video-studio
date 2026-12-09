@@ -30,7 +30,7 @@ from fvs.compile.compiler import Inputs, compile_render, output_fps, parse_loudn
 from fvs.errors import ErrorCode, FvsError
 from fvs.jobs import JobCancelled, JobContext, JobQueue, StepContext
 from fvs.logs import get_logger
-from fvs.media.encoders import CPU_ENCODER, pick_encoder
+from fvs.media.encoders import CPU_ENCODERS, pick_encoder, video_format
 from fvs.media.tools import Result, run_tool
 from fvs.projects import Projects, next_state
 from fvs.qa.runner import run_qa
@@ -216,11 +216,13 @@ class RenderService:
         music = ctx.assets.get(spec.audio.music.asset) if spec.audio.music else None
         fonts_rel = Path("..", "..", "assets", "fonts").as_posix()  # from the project folder
         settings = self.settings.get()
+        # Keep the clips' own video properties (codec, bit depth, HDR colour).
+        fmt = video_format(probe(Path(c["path"])) for c in ctx.clips.values())
         return (Inputs(clips=ctx.clips, voice_path=Path(voice["audio_path"]),
                        timings=ctx.timings, style=style, font=family,
                        safe=settings.safe_zone, hook_text=ctx.script_hook,
                        music=music, fonts_dir=fonts_rel if self.fonts_dir.is_dir() else None,
-                       encoder=pick_encoder(settings.performance.device),
+                       encoder=pick_encoder(settings.performance.device, fmt), video=fmt,
                        fps=output_fps([c.get("fps") for c in ctx.clips.values()],
                                       settings.video.frame_rate)),
                 [font_warning] if font_warning else [])
@@ -272,13 +274,14 @@ class RenderService:
 
             plan, res = encode(inputs)
             tries = [measure, res]
-            if res.returncode != 0 and inputs.encoder != CPU_ENCODER and not ctx.cancelled:
+            cpu = CPU_ENCODERS[inputs.video.codec]
+            if res.returncode != 0 and inputs.encoder != cpu and not ctx.cancelled:
                 # RND-6: a GPU encode that fails is made once more on the CPU.
                 log.warning("gpu_encode_failed", encoder=inputs.encoder,
                             error=res.stderr_tail(3))
                 warnings.append(f"The GPU encoder ({inputs.encoder}) failed, so this render "
                                 "was made on the CPU.")
-                inputs = replace(inputs, encoder=CPU_ENCODER)
+                inputs = replace(inputs, encoder=cpu)
                 plan, res = encode(inputs)
                 tries.append(res)
             self._log(log_path, tries)

@@ -13,7 +13,9 @@ change (NFR-M2):
    ``start_at``, looped, faded; ducking under the voice; mix; loudness in two passes
    (an audio-only pass measures, the render applies the measured values).
 7. Output: TikTok's 1080×1920 at the clips' own frame rate (24-60 fps, see
-   ``output_fps``), H.264 High, yuv420p, AAC 48 kHz, fast start, progress. Cuts sit on
+   ``output_fps``), in the clips' own codec, bit depth and colour (``video_format``:
+   HEVC clips stay HEVC, HDR clips stay 10-bit HDR, else H.264 8-bit), AAC 48 kHz, fast
+   start, progress. Cuts sit on
    the 1/30 s timeline grid, which is also a frame boundary at 60 fps.
 
 Ducking uses a volume envelope built from the voiceover's sentence times (0.15 s ramps)
@@ -31,7 +33,7 @@ from typing import Any
 
 from fvs.compile.ass import build_ass
 from fvs.compile.graph import Graph, f
-from fvs.media.encoders import CPU_ENCODER, ENCODER_ARGS
+from fvs.media.encoders import CPU_ENCODER, SDR_H264, VideoFormat, output_args
 from fvs.settings import SafeZoneSettings
 from fvs.spec.models import EditSpec, Reframe
 
@@ -70,6 +72,7 @@ class Inputs:
     fonts_dir: str | None = None  # relative to the working folder
     encoder: str = CPU_ENCODER  # a key of ENCODER_ARGS
     fps: int = FPS  # output frame rate, from output_fps
+    video: VideoFormat = SDR_H264  # output codec, bit depth and colour, from video_format
 
 
 @dataclass
@@ -129,7 +132,8 @@ def _segment_video(g: Graph, idx: int, seg: dict[str, Any], spec: EditSpec,
     # The closing fps keeps the frame rate set after crop/trim, which xfade needs. The
     # picture is already upright, so a phone's rotation tag must not reach the output
     # (it would turn the video sideways in players).
-    post += [f("trim", duration=length), "setpts=PTS-STARTPTS", f("format", "yuv420p"),
+    post += [f("trim", duration=length), "setpts=PTS-STARTPTS",
+             f("format", inputs.video.pix_fmt),
              f("setsar", 1), f("fps", inputs.fps),
              f("sidedata", mode="delete", type="DISPLAYMATRIX")]
     return g.one([label], post, "seg")
@@ -322,13 +326,13 @@ def compile_render(spec: EditSpec, timeline: dict[str, Any], inputs: Inputs, *,
         sub = f"subtitles=filename={ass_name}"
         if inputs.fonts_dir:
             sub += f":fontsdir={inputs.fonts_dir}"
-        video = g.one([video], [sub, f("format", "yuv420p")], "cap")
+        video = g.one([video], [sub, f("format", inputs.video.pix_fmt)], "cap")
     g.chain([video], ["null"], ["vout"])
     mixed = _audio(g, spec, timeline, inputs, v_idx, m_idx)
     g.chain([mixed], [loudnorm(spec, measured), AUDIO_FMT, peak_limiter(spec)], ["aout"])
     args = ["-y", "-hide_banner", "-nostats", "-progress", "pipe:1", *in_args,
             "-filter_complex", g.render(), "-map", "[vout]", "-map", "[aout]",
-            *ENCODER_ARGS[inputs.encoder], "-pix_fmt", "yuv420p", "-r", str(inputs.fps),
+            *output_args(inputs.encoder, inputs.video), "-r", str(inputs.fps),
             "-c:a", "aac", "-b:a", "192k",
             "-ar", str(SAMPLE_RATE), "-ac", "2", "-movflags", "+faststart",
             "-t", f"{total:.4f}", out_name]

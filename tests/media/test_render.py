@@ -164,7 +164,7 @@ def test_rnd6_gpu_by_default_and_cpu_when_the_gpu_encode_fails(
         rcore: Core, rendered: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     assert rendered["encoder"] == (gpu_encoder() or "libx264")
     # A GPU encoder that fails: the render is made again on the CPU, with a warning.
-    monkeypatch.setattr(render_service, "pick_encoder", lambda device: "h264_nvenc")
+    monkeypatch.setattr(render_service, "pick_encoder", lambda device, fmt=None: "h264_nvenc")
     monkeypatch.setitem(ENCODER_ARGS, "h264_nvenc", ["-c:v", "fvs_no_such_encoder"])
     result = _render(rcore, _ready(rcore, ["portrait.mp4"]))
     assert result["encoder"] == "libx264"
