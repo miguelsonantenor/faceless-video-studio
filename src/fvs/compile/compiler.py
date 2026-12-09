@@ -13,9 +13,10 @@ change (NFR-M2):
    ``start_at``, looped, faded; ducking under the voice; mix; loudness in two passes
    (an audio-only pass measures, the render applies the measured values).
 7. Output: TikTok's 1080×1920 in the clips' own settings (``video_format``): their
-   exact frame rate (60000/1001 stays 59.94; else ``output_fps``), codec, bit depth,
-   colour and bitrate (HEVC clips stay HEVC, HDR clips stay 10-bit HDR, else H.264
-   8-bit), AAC 48 kHz, fast start, progress. Cuts sit on the 1/30 s timeline grid.
+   exact frame rate (60000/1001 stays 59.94; else ``output_fps``), codec, bit depth and
+   colour (HEVC clips stay HEVC, HDR clips stay 10-bit HDR, else H.264 8-bit) at
+   constant, visually lossless quality; AAC 48 kHz, fast start, progress. Cuts sit on
+   the 1/30 s timeline grid.
 
 Ducking uses a volume envelope built from the voiceover's sentence times (0.15 s ramps)
 rather than a compressor keyed by the voice: the times are known exactly, so the drop

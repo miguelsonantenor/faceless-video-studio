@@ -112,18 +112,14 @@ def test_output_args_set_profile_pixel_format_and_colour() -> None:
     assert hevc[hevc.index("-profile:v") + 1] == "main" and "-color_trc" not in hevc
 
 
-def test_the_output_keeps_the_clips_bitrate() -> None:
-    """The render is encoded at the clips' own bitrate (the highest of them), so it is
-    saved at the quality it came in at; with no bitrate known, constant quality."""
-    from fvs.analyze.probe import Probe
-    clip = Probe(**{**_probe().__dict__, "bit_rate": 14_000_000})
-    fmt = encoders.video_format([clip, Probe(**{**clip.__dict__, "bit_rate": 12_000_000})])
-    assert fmt.bitrate == 14_000_000
-    args = encoders.output_args("hevc_nvenc", fmt)
-    assert args[args.index("-b:v") + 1] == "14000000" and "-cq" not in args
-    assert args[args.index("-maxrate") + 1] == "21000000"
-    cq = encoders.output_args("hevc_nvenc", encoders.VideoFormat("hevc"))
-    assert "-cq" in cq and cq[cq.index("-b:v") + 1] == "0"
+def test_renders_use_uncapped_constant_quality() -> None:
+    """Constant quality for every format; hevc_nvenc gets an explicit maxrate, since NVENC
+    otherwise caps HEVC at about 16 Mb/s whatever -cq says."""
+    hevc = encoders.output_args("hevc_nvenc", encoders.VideoFormat("hevc"))
+    assert "-cq" in hevc and hevc[hevc.index("-b:v") + 1] == "0"
+    assert hevc[hevc.index("-maxrate") + 1] == "80M"
+    h264 = encoders.output_args("h264_nvenc", encoders.SDR_H264)
+    assert h264[h264.index("-cq") + 1] == "18" and h264[h264.index("-b:v") + 1] == "0"
 
 
 def test_the_output_keeps_the_clips_exact_frame_rate() -> None:

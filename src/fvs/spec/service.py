@@ -35,8 +35,9 @@ from fvs.timeutil import now_iso
 from fvs.voice.service import VoiceService
 
 # Part of every spec hash: raise it when the compiler's output for the same spec changes.
-ENGINE_VERSION = 7  # 3: clips' frame rate, higher quality; 4: no rotation tag; 5: peak limiter;
-# 6: the clips' own codec, bit depth and HDR colour; 7: the clips' own bitrate
+ENGINE_VERSION = 8  # 3: clips' frame rate, higher quality; 4: no rotation tag; 5: peak limiter;
+# 6: the clips' own codec, bit depth and HDR colour; 7: the clips' own bitrate;
+# 8: constant quality again, HEVC without NVENC's hidden cap
 
 
 def merge_patch(target: Any, patch: Any) -> Any:
