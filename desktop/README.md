@@ -21,13 +21,14 @@ PyInstaller available to the project's Python:
 ```
 python -m PyInstaller --noconfirm --clean --onedir --console --name fvs ^
   --distpath desktop/build/dist --workpath desktop/build/work --specpath desktop/build ^
-  --icon desktop/icon.ico --collect-data fvs --collect-submodules fvs ^
+  --icon "%CD%\desktop\icon.ico" --collect-data fvs --collect-submodules fvs ^
   --collect-submodules uvicorn --collect-data faster_whisper ^
   --exclude-module nvidia --exclude-module tkinter --exclude-module pytest ^
   --exclude-module mcp --exclude-module IPython --exclude-module matplotlib ^
   desktop/core_entry.py
 ```
 
+The icon path is absolute because PyInstaller reads it relative to `--specpath`.
 Build the web app first (`npm run build` in `web/`), since the freeze copies it.
 
 `npm run standalone` then copies `ffmpeg.exe` and `ffprobe.exe` beside the core (from
