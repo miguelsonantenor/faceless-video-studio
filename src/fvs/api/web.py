@@ -262,7 +262,8 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
     @app.get("/api/renders/{render_id}/video")
     async def video(render_id: str) -> FileResponse:
         # HEVC and HDR renders get an H.264 copy for the player (fvs.media.preview).
-        path = await run(playable, Path(render_row(render_id)["path"]))
+        path = await run(playable, Path(render_row(render_id)["path"]),
+                         core.settings.get().performance.device)
         return FileResponse(path, media_type="video/mp4")
 
     @app.get("/api/renders/{render_id}/sheet.jpg")

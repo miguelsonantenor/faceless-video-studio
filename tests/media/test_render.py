@@ -171,6 +171,28 @@ def test_rnd6_gpu_by_default_and_cpu_when_the_gpu_encode_fails(
     assert any("GPU encoder (h264_nvenc) failed" in w for w in result["warnings"])
 
 
+def test_the_render_is_saved_before_the_players_copy(
+        rcore: Core, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The player's copy once ran before the render was saved, so a finished HDR render
+    sat at 96 % "Checking captions" for minutes (2026-12-09)."""
+    seen: list[tuple[str, str | None, str | None]] = []
+
+    def copy(final: Path, device: str = "gpu") -> Path:
+        row = rcore.projects.get_row(n)
+        job = rcore.jobs.get(job_id)
+        seen.append((row["state"], row["render_id"], job["progress_note"]))
+        return final
+
+    monkeypatch.setattr(render_service, "playable", copy)
+    n = _ready(rcore, ["portrait.mp4"])
+    job_id = rcore.renders.start([n])["items"][0]["job_id"]
+    wait_for(lambda: rcore.jobs.get(job_id)["state"] in ("done", "failed"), timeout=180)
+    assert rcore.jobs.get(job_id)["state"] == "done"
+    [(state, render_id, note)] = seen
+    assert state == "claude_check" and render_id == rcore.jobs.get(job_id)["result"]["render_id"]
+    assert note == "Making the player's copy"
+
+
 def test_cancel_removes_the_partial_file(rcore: Core) -> None:
     n = _ready(rcore, ["long_3min.mp4"])
     job = rcore.renders.start([n])["items"][0]["job_id"]

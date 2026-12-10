@@ -297,11 +297,6 @@ class RenderService:
                           ass_name=ass_name if plan.ass is not None else None,
                           ass_text=plan.ass, spec=spec, timeline=timeline, inputs=inputs,
                           proj=proj, ctx=ctx)
-        try:  # the player's H.264 copy of an HEVC or HDR render, ready before the page opens
-            playable(final)
-        except FvsError as exc:
-            log.warning("preview_failed", project=proj["number"], error=exc.message)
-        seconds = round(time.monotonic() - started, 1)
         render_id = uuid.uuid4().hex
         command_log = {"measure": subprocess.list2cmdline(measure.args),
                        "render": subprocess.list2cmdline(res.args),
@@ -318,6 +313,14 @@ class RenderService:
             row = self.projects.get_row(proj["id"], conn)
             self.projects.advance(conn, row, "render_done", fields={"render_id": render_id},
                                   stale_remove=("render",))
+        # The render is saved and can be checked and exported now; the app player's H.264
+        # copy of an HEVC or HDR render comes after it, as its own step.
+        ctx.progress(0.95, "Making the player's copy")
+        try:
+            playable(final, self.settings.get().performance.device)
+        except FvsError as exc:
+            log.warning("preview_failed", project=proj["number"], error=exc.message)
+        seconds = round(time.monotonic() - started, 1)
         summary = (f"Rendered #{proj['number']}: a {info.duration_s:.1f} s video in "
                    f"{render_seconds:.0f} s. {report['summary']}")
         export = None
@@ -344,7 +347,7 @@ class RenderService:
         try:
             return run_qa(**kw, fonts_dir=self.fonts_dir, transcripts=self.transcripts,
                           sentences=sentences, cancelled=lambda: ctx.cancelled,
-                          progress=lambda frac, note: ctx.progress(0.8 + 0.2 * frac, note))
+                          progress=lambda frac, note: ctx.progress(0.8 + 0.15 * frac, note))
         except JobCancelled:
             raise
         except Exception as exc:  # noqa: BLE001 - reported in the QA result instead
