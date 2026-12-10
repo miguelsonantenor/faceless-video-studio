@@ -207,7 +207,7 @@ There are 99 functional requirements in 15 groups. Priority uses MoSCoW: Must, S
 | --- | --- | --- | --- |
 | SCR-1 | Store per version: title, voiceover text, hook (8 words or fewer), post caption, hashtags, language, notes and author (Claude or creator) | Must | P1 |
 | SCR-2 | Split the voiceover into numbered sentences: one per line, or at sentence-ending punctuation | Must | P1 |
-| SCR-3 | Support markup: `[pause 0.8]` (0.1–3 s of silence), `{1,000\|one thousand}` (caption text \| spoken text) and `*word*` (caption emphasis) | Must | P1 |
+| SCR-3 | Support markup: `[pause 0.8]` (0.1–3 s of silence), `{1,000\|one thousand}` (caption text \| spoken text) `*word*` (caption emphasis) and voice directions such as `[laughs]` (sent to the voice, never shown or timed) | Must | P1 |
 | SCR-4 | Estimate the spoken length and say whether it fits the target length | Must | P1 |
 | SCR-5 | v1 supports languages written with spaces between words; scripts in other scripts are refused with a clear error | Must | P1 |
 | SCR-6 | Store a channel style guide (tone, audience, call-to-action rules, banned words), return it with the guide, and check scripts against it | Should | P2 |

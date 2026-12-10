@@ -4,19 +4,26 @@ from __future__ import annotations
 
 from typing import Any
 
+from fvs.script.markup import is_direction
+
 
 def word_times(alignment: dict[str, list[Any]]) -> list[tuple[str, float, float]]:
-    """(word, start, end) for each whitespace-separated word of the spoken text."""
+    """(word, start, end) for each whitespace-separated word of the spoken text. Voice
+    directions in brackets (``[laughs]``) are not words and are left out."""
     words: list[tuple[str, float, float]] = []
     current: list[tuple[str, float, float]] = []
+    inside = False
     triples = zip(alignment["characters"], alignment["character_start_times_seconds"],
                   alignment["character_end_times_seconds"], strict=False)
     for ch, start, end in [*triples, (" ", 0.0, 0.0)]:
-        if ch.isspace():
+        if ch == "[":
+            inside = True
+        if inside or ch.isspace():
             if current:
                 words.append(("".join(c for c, _, _ in current),
                               float(current[0][1]), float(current[-1][2])))
                 current = []
+            inside = inside and ch != "]"
         else:
             current.append((ch, start, end))
     return words
@@ -97,7 +104,7 @@ def caption_words(groups: list[dict[str, Any]], alignment: dict[str, list[Any]],
     words are spread over the speech in proportion to their length instead.
     """
     spoken = word_times(alignment)
-    counts = [len(g["spoken"].split()) for g in groups]
+    counts = [0 if is_direction(g) else len(g["spoken"].split()) for g in groups]
     out: list[dict[str, Any]] = []
     if spoken and sum(counts) == len(spoken):
         i = 0
@@ -112,7 +119,8 @@ def caption_words(groups: list[dict[str, Any]], alignment: dict[str, list[Any]],
 
     first = spoken[0][1] if spoken else 0.0
     last = spoken[-1][2] if spoken else duration_s
-    weights = [max(1, len(g["spoken"] or g["caption"])) for g in groups]
+    weights = [0 if is_direction(g) else max(1, len(g["spoken"] or g["caption"]))
+               for g in groups]
     total, t = float(sum(weights)), first
     for g, w in zip(groups, weights, strict=True):
         span = (last - first) * w / total

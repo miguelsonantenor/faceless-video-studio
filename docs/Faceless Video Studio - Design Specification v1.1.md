@@ -220,7 +220,7 @@ A dry run of `fvs_edit_save` returns the resolved timeline: for each segment, it
 
 ### 5.4 Script markup and voice pipeline
 
-Scripts use one sentence per line. Markup: `[pause 0.8]` adds 0.1–3 s of silence; `{1,000|one thousand}` shows the first form in captions and sends the second to the voice; `*word*` marks caption emphasis; `[voice: alias]` (P3) switches voice for a line.
+Scripts use one sentence per line. Markup: `[pause 0.8]` adds 0.1–3 s of silence; `{1,000|one thousand}` shows the first form in captions and sends the second to the voice; `*word*` marks caption emphasis; any other bracket tag such as `[laughs]` or `[excited]` is a voice direction, sent to the voice as written but never shown or timed; `[voice: alias]` (P3) switches voice for a line.
 
 1.  Parse the script into sentences, each with its spoken text, caption text, pauses and emphasis.
 

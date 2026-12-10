@@ -26,6 +26,7 @@ from PIL import Image, ImageDraw, ImageFont
 from fvs.compile.graph import Graph, f
 from fvs.errors import ErrorCode, FvsError
 from fvs.media.tools import run_tool
+from fvs.script.markup import without_directions
 from fvs.script.numbers import digits
 
 SILENCE_DB = -45
@@ -82,7 +83,7 @@ def compare(sentences: list[str], heard: list[dict[str, Any]]) -> dict[str, Any]
     # Each word as (as written, sentence or times); numbers are aligned by value.
     script, script_key, said, said_key = [], [], [], []
     for i, s in enumerate(sentences):
-        words = words_of(s)
+        words = words_of(without_directions(s))
         for key, a, b in digits(words):
             script.append((" ".join(words[a:b + 1]), i))
             script_key.append(key)

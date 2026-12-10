@@ -5,6 +5,9 @@
   sentence there, since the silence goes between sentences).
 - ``{1,000|one thousand}`` shows the first form in captions and speaks the second.
 - ``*word*`` marks caption emphasis; it may cover several words and pairs.
+- Any other bracket tag, such as ``[laughs]`` or ``[excited]``, is a voice direction: it
+  goes to the voice as written (Eleven v3 and v4 read it as how to say what follows) and
+  is never shown, spoken as a word or timed.
 
 Each sentence keeps its token *groups*: ``{"caption", "spoken", "emph"}``. A plain word
 is one group with the same caption and spoken text. Groups let the voice service map
@@ -23,10 +26,12 @@ from fvs.errors import ErrorCode, FvsError
 PAUSE_MIN_S, PAUSE_MAX_S = 0.1, 3.0
 _PAUSE = re.compile(r"\[\s*pause\s+(?P<s>\d*\.?\d+)\s*s?\s*\]", re.IGNORECASE)
 _TAG = re.compile(r"\[[^\]]*\]")
-_TOKEN = re.compile(r"\*(?P<emph>[^*]+)\*"
+_TOKEN = re.compile(r"\[(?P<tag>[^\]]*)\]"
+                    r"|\*(?P<emph>[^*]+)\*"
                     r"|\{(?P<cap>[^{}|]*)\|(?P<spk>[^{}|]*)\}"
-                    r"|(?P<word>[^\s*{}]+)")
-_INNER = re.compile(r"\{(?P<cap>[^{}|]*)\|(?P<spk>[^{}|]*)\}|(?P<word>[^\s*{}]+)")
+                    r"|(?P<word>[^\s*{}\[\]]+)")
+_INNER = re.compile(r"\[(?P<tag>[^\]]*)\]"
+                    r"|\{(?P<cap>[^{}|]*)\|(?P<spk>[^{}|]*)\}|(?P<word>[^\s*{}\[\]]+)")
 # Sentence end: . ! ? … then any closing quotes, brackets or emphasis stars, then space.
 _SENTENCE_END = re.compile(r"([.!?…][\"'”’)\]*]*)\s+")
 
@@ -39,6 +44,16 @@ _NO_SPACE_SCRIPTS = re.compile(
 EXAMPLE = ("The volcano makes its own *lightning*.\n"
            "It happens {1,000|one thousand} times a year. [pause 0.6]\n"
            "Nobody knows exactly why.")
+
+
+def is_direction(group: dict[str, Any]) -> bool:
+    """A voice direction such as ``[laughs]``: sent to the voice, never shown or timed."""
+    return not group["caption"] and group["spoken"].startswith("[")
+
+
+def without_directions(text: str) -> str:
+    """Spoken text without its voice directions: the words a listener hears."""
+    return " ".join(_TAG.sub(" ", text).split())
 
 
 def _invalid(message: str, fix: str) -> FvsError:
@@ -71,7 +86,7 @@ class Sentence:
 
     @property
     def word_count(self) -> int:
-        return len(self.spoken.split())
+        return len(without_directions(self.spoken).split())
 
 
 def check_language(text: str) -> None:
@@ -98,7 +113,15 @@ def _atoms(text: str, offset: int, emph: bool, pattern: re.Pattern[str],
             raise _stray(gap.strip(), line)
         pos = m.end()
         start, end = offset + m.start(), offset + m.end()
-        if m.groupdict().get("emph") is not None:
+        if m.group("tag") is not None:
+            direction = " ".join(m.group("tag").split())
+            if not direction:
+                raise _invalid(f"Empty brackets “[]” in: {line}",
+                               "Write a voice direction in the brackets, e.g. [laughs], "
+                               "or remove them.")
+            out.append((start, end, {"caption": "", "spoken": f"[{direction}]",
+                                     "emph": False}))
+        elif m.groupdict().get("emph") is not None:
             inner = _atoms(m.group("emph"), offset + m.start("emph"), True, _INNER, line)
             if not inner:
                 raise _invalid(f"Empty emphasis “**” in: {line}",
@@ -134,7 +157,7 @@ def _groups(text: str, line: str) -> list[dict[str, Any]]:
     groups: list[dict[str, Any]] = []
     prev_end = -1
     for start, end, g in _atoms(text, 0, False, _TOKEN, line):
-        if groups and start == prev_end:
+        if groups and start == prev_end and not (is_direction(g) or is_direction(groups[-1])):
             last = groups[-1]
             last["caption"] += g["caption"]
             last["spoken"] += g["spoken"]
@@ -162,18 +185,18 @@ def parse_script(text: str) -> list[Sentence]:
         pos = 0
         for m in [*_PAUSE.finditer(line), None]:
             chunk = line[pos:m.start()] if m else line[pos:]
-            other = _TAG.search(chunk)
-            if other:
+            for other in _TAG.finditer(chunk):
                 tag = other.group(0)
                 if re.match(r"\[\s*voice\s*:", tag, re.IGNORECASE):
                     raise _invalid(f"“{tag}” switches voices, which arrives in phase 3 "
                                    "(SCR-7).", "Remove the [voice: …] line; use one voice.")
-                raise _invalid(f"Unknown markup “{tag}” in: {line}",
-                               "The only bracket markup is [pause 0.8] (0.1–3 seconds).")
+                if re.match(r"\[\s*pause", tag, re.IGNORECASE):
+                    raise _invalid(f"“{tag}” is not a pause FVS can read, in: {line}",
+                                   "Write a pause as [pause 0.8] (0.1–3 seconds).")
             parts = _split_sentences(chunk) if one_line else ([chunk] if chunk.strip() else [])
             for part in parts:
                 groups = _groups(part.strip(), line)
-                if not any(g["spoken"] for g in groups):
+                if not any(g["spoken"] and not is_direction(g) for g in groups):
                     raise _invalid(f"Nothing would be spoken in: {line}",
                                    "Give each sentence words to say; {caption|} shows text "
                                    "without speaking it.")

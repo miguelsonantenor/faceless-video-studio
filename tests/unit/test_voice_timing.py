@@ -75,3 +75,15 @@ def test_a_normalised_recording_is_split_in_proportion() -> None:
     parts = split_sentences(even_alignment("Abc. Cde."), spans, 0.9)  # 9 came back
     assert len(parts) == 2 and parts[0][0] == 0 and parts[-1][1] == 0.9
     assert parts[0][1] == parts[1][0]
+
+
+def test_voice_directions_take_no_caption_words_or_time() -> None:
+    (s,) = parse_script("[excited] It is [laughs] here.")
+    words = caption_words(s.groups, even_alignment(s.spoken), 3.0)
+    assert [w["word"] for w in words] == ["It", "is", "here."]
+    # The timings skip the bracketed text whether or not ElevenLabs returns it.
+    here = s.spoken.index("here.")
+    assert words[2]["start"] == round(here * 0.1, 3)
+    bare = caption_words(s.groups, even_alignment("It is here."), 3.0)
+    assert [w["word"] for w in bare] == ["It", "is", "here."]
+    assert [w for w, _, _ in word_times(even_alignment(s.spoken))] == ["It", "is", "here."]

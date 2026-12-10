@@ -66,6 +66,8 @@ One sentence per line. A line with several sentences is split at . ! ? and the e
 - [pause 0.6]   silence after the sentence, 0.1-3 s (ends the sentence there).
 - {caption|spoken}   show one text, say another, e.g. {1,000|one thousand}.
 - *word*   emphasis: shown in the caption style's emphasis colour.
+- [laughs], [excited], [whispers] ...   a voice direction (Eleven v3 and v4): how to say \
+what follows, until the next one. Never shown, spoken as a word or timed.
 The hook (up to 8 words) is shown on screen at the start; the post caption and hashtags \
 go into the export, not the video.
 

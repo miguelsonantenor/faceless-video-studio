@@ -20,7 +20,7 @@ from fvs.activity import ActivityLog, Source
 from fvs.errors import ErrorCode, FvsError
 from fvs.projects import Projects, next_state
 from fvs.script import variety
-from fvs.script.markup import Sentence, check_language, parse_script
+from fvs.script.markup import Sentence, check_language, parse_script, without_directions
 from fvs.script.numbers import spoken_units
 from fvs.settings import SettingsService
 from fvs.store import Database
@@ -41,7 +41,8 @@ def estimate_seconds(sentences: list[Sentence], words_per_minute: int,
     to say (``spoken_units``) at the pace it really speaks (``pace``, seconds a unit)."""
     pauses = sum(s.pause_after_s for s in sentences)
     if pace is not None:
-        return round(sum(spoken_units(s.spoken) for s in sentences) * pace + pauses, 1)
+        return round(sum(spoken_units(without_directions(s.spoken)) for s in sentences)
+                     * pace + pauses, 1)
     words = sum(s.word_count for s in sentences)
     return round(words * 60.0 / words_per_minute + pauses, 1)
 
@@ -183,7 +184,7 @@ class ScriptService:
                               tool="fvs_script_save" if source == "claude" else None)
         script = self.current(self.projects.get_row(proj["id"]))
         repeats, latest = self.repeats(proj["id"], fields["title"],
-                                       [s.spoken for s in sentences])
+                                       [without_directions(s.spoken) for s in sentences])
         warnings += [variety.warning(r, latest) for r in repeats]
         return {**script, "unchanged": unchanged, "fit": fit, "repeats": repeats,
                 "target": {"min_seconds": settings.video.target_min_seconds,

@@ -30,6 +30,7 @@ from fvs.errors import ErrorCode, FvsError
 from fvs.jobs import JobCancelled, JobContext, JobQueue
 from fvs.media.audio import decode_pcm, write_wav
 from fvs.projects import Projects, next_state
+from fvs.script.markup import without_directions
 from fvs.script.service import ScriptService, fit_note, fit_of
 from fvs.settings import SettingsService
 from fvs.store import Database
@@ -259,9 +260,13 @@ class VoiceService:
         pcm, cuts = tighten(decode_pcm(Path(row["audio_path"]), SAMPLE_RATE, cancelled),
                             SAMPLE_RATE)
         alignment = json.loads(Path(row["alignment_path"]).read_text(encoding="utf-8"))
+        spoken = [s["spoken"] for s in sentences]
+        _, spans = joined(spoken)
+        bare, bare_spans = joined([without_directions(t) for t in spoken])
+        if "".join(alignment["alignment"]["characters"]) == bare:
+            spans = bare_spans  # timings came back without the voice directions
         parts = split_sentences(move_alignment(alignment["alignment"], cuts, SAMPLE_RATE),
-                                joined([s["spoken"] for s in sentences])[1],
-                                len(pcm) / SAMPLE_RATE)
+                                spans, len(pcm) / SAMPLE_RATE)
         edges = [int(round(t0 * SAMPLE_RATE)) for t0, _, _ in parts] + [len(pcm)]
 
         chunks, timed, offset = [], [], 0.0

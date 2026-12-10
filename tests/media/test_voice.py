@@ -195,3 +195,15 @@ def test_voice_errors_fail_the_job_and_flag_the_project(vcore: Core,
     assert row["failed"] == 1 and row["state"] == "scripted"
     assert json.loads(row["last_error"])["code"] == "VOICE_AUTH"
     assert vcore.scripts.current(row)["version"] == 1  # the script is never lost
+
+
+def test_voice_directions_reach_the_voice_but_not_the_timings(vcore: Core,
+                                                              fake: FakeElevenLabs) -> None:
+    n = _scripted(vcore, "[excited] The volcano makes its own lightning.\n"
+                         "Nobody knows [laughs] why.")
+    _voice(vcore, n)
+    assert [c["text"] for c in fake.calls] == [
+        "[excited] The volcano makes its own lightning. Nobody knows [laughs] why."]
+    timings = vcore.voice.timings(vcore.projects.get_row(n))
+    words = [w["word"] for s in timings["sentences"] for w in s["words"]]
+    assert words == "The volcano makes its own lightning. Nobody knows why.".split()

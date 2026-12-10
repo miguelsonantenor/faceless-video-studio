@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from fvs.errors import ErrorCode, FvsError
-from fvs.script.markup import check_language, parse_script
+from fvs.script.markup import check_language, parse_script, without_directions
 
 
 def test_one_sentence_per_line() -> None:
@@ -53,8 +53,10 @@ def test_caption_only_and_spoken_only_pairs() -> None:
     ("[pause 0.5] Starts with a pause.", "starts with a pause"),
     ("Too long a pause. [pause 5]", "outside 0.1–3 s"),
     ("[voice: anna] Hello.", "phase 3"),
-    ("Hello [music] there.", "Unknown markup"),
+    ("Hello [] there.", "Empty brackets"),
+    ("A wrong pause. [pause0.5]", "not a pause"),
     ("{shown|}", "Nothing would be spoken"),
+    ("[laughs]", "Nothing would be spoken"),
 ])
 def test_markup_errors_say_what_to_fix(text: str, needle: str) -> None:
     with pytest.raises(FvsError) as info:
@@ -74,3 +76,19 @@ def test_languages_without_spaces_are_refused(text: str) -> None:
                                   "The word 東京 means Tokyo."])
 def test_languages_with_spaces_are_accepted(text: str) -> None:
     check_language(text)
+
+
+def test_voice_directions_go_to_the_voice_but_are_never_shown_or_counted() -> None:
+    s1, s2 = parse_script("[playful] They named it Ghost [laughs] then shot it.\n"
+                          "Wrap it for him, [whispering,   cheeky] or keep it.")
+    assert s1.spoken == "[playful] They named it Ghost [laughs] then shot it."
+    assert s1.caption == "They named it Ghost then shot it."
+    assert s1.word_count == 7 and s1.emphasis == []
+    assert s2.spoken == "Wrap it for him, [whispering, cheeky] or keep it."
+    assert without_directions(s2.spoken) == "Wrap it for him, or keep it."
+
+
+def test_a_direction_next_to_a_word_stays_its_own_group() -> None:
+    (s,) = parse_script("Look[gasps] at that.")
+    assert [g["spoken"] for g in s.groups] == ["Look", "[gasps]", "at", "that."]
+    assert s.caption == "Look at that."

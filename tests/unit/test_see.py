@@ -121,6 +121,11 @@ def test_extra_and_changed_words() -> None:
     assert ears.compare(["It's here."], _heard("it’s HERE"))["match"] == 1.0
 
 
+def test_voice_directions_are_not_words_to_hear() -> None:
+    d = ears.compare(["[excited] It's here [laughs] now."], _heard("It's here now."))
+    assert (d["match"], d["script_words"], d["missing"]) == (1.0, 3, [])
+
+
 def test_names_spelled_differently_count_as_heard() -> None:
     """Every word spoken, the names (made up here) spelled Whisper's way."""
     d = ears.compare(["Four Nadira jars.", "Qasim Al Noor is the bright one.",
