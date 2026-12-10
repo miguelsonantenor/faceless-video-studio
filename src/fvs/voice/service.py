@@ -1,17 +1,16 @@
-"""Voiceovers, sentence by sentence (VO-1–7, DS 5.4, DS 8.5, AC-8).
+"""Voiceovers, the whole script in one recording (VO-1–7, DS 5.4, DS 8.5, AC-8).
 
-1. Each sentence's cache key is built from its spoken text, voice, model and settings.
-   A cached sentence is reused at no cost (VO-4).
-2. Missing sentences are made in order with ElevenLabs' with-timestamps endpoint,
-   passing up to 3 previous request IDs for stitching where the model allows it (VO-2).
-   Each call is recorded in the cost ledger, and the budget is checked before each one.
-3. The sentence audio is decoded to 48 kHz samples, its dead air is cut (see
-   :mod:`fvs.voice.silence`), and it is joined with exact silence for ``[pause]`` markup
-   (VO-3) and written as one WAV track plus a timings file with sentence and
-   caption-word times.
-
-A run that stops halfway (error, budget, cancel) loses nothing: every sentence already
-made stays cached and is never billed again.
+1. The script's sentences are joined into one text and spoken in one request to
+   ElevenLabs' with-timestamps endpoint, so the voice carries its tone and pace from one
+   sentence to the next (VO-1, VO-2). The budget is checked right before the request,
+   which is recorded in the cost ledger.
+2. The recording is cached by its text, voice, model and settings: an unchanged script,
+   or a script edited back to a wording already recorded, is never paid for again (VO-4).
+3. The audio is decoded to 48 kHz samples and its dead air is cut (see
+   :mod:`fvs.voice.silence`). ElevenLabs' character timings split it into sentences in
+   the middle of the breath between them, ``[pause]`` markup is added there as exact
+   silence (VO-3), and it is written as one WAV track plus a timings file with sentence
+   and caption-word times.
 """
 
 from __future__ import annotations
@@ -22,7 +21,6 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -35,21 +33,15 @@ from fvs.projects import Projects, next_state
 from fvs.script.service import ScriptService, fit_note, fit_of
 from fvs.settings import SettingsService
 from fvs.store import Database
-from fvs.timeutil import now_iso, utcnow
+from fvs.timeutil import now_iso
 from fvs.voice.budget import Budget
 from fvs.voice.elevenlabs import ElevenLabs
 from fvs.voice.profiles import VoiceProfile, VoiceProfiles
 from fvs.voice.silence import move_alignment, tighten
-from fvs.voice.timing import caption_words
+from fvs.voice.timing import caption_words, joined, split_sentences
 
 SAMPLE_RATE = 48_000
-STITCH_MAX_AGE = timedelta(hours=2)  # ElevenLabs only stitches to recent requests
-STITCH_COUNT = 3
 QUOTA_KEEP_S = 60.0
-
-
-def _fresh(created_at: str) -> bool:
-    return utcnow() - datetime.fromisoformat(created_at) < STITCH_MAX_AGE
 
 
 class VoiceService:
@@ -74,19 +66,21 @@ class VoiceService:
     # ---- planning --------------------------------------------------------------------
 
     def _plan(self, proj: dict[str, Any], profile: VoiceProfile
-              ) -> tuple[list[dict[str, Any]], list[str], dict[str, dict[str, Any]]]:
+              ) -> tuple[list[dict[str, Any]], str, str, dict[str, Any] | None]:
+        """The sentences, the text spoken in one request, its cache key and its cached
+        recording (None when it has to be made)."""
         sentences = self.scripts.sentences_for_voice(proj)
-        keys = [profile.cache_key(s["spoken"]) for s in sentences]
-        marks = ",".join("?" * len(keys))
+        text, _ = joined([s["spoken"] for s in sentences])
+        key = profile.cache_key(text)
         with self.db.connect() as conn:
-            rows = conn.execute(f"SELECT * FROM voice_sentences WHERE cache_key IN ({marks})",
-                                keys).fetchall()
-        cached = {r["cache_key"]: dict(r) for r in rows
-                  if Path(r["audio_path"]).exists() and Path(r["alignment_path"]).exists()}
-        return sentences, keys, cached
+            row = conn.execute("SELECT * FROM voice_sentences WHERE cache_key = ?",
+                               (key,)).fetchone()
+        cached = (dict(row) if row is not None and Path(row["audio_path"]).exists()
+                  and Path(row["alignment_path"]).exists() else None)
+        return sentences, text, key, cached
 
     def _up_to_date(self, proj: dict[str, Any], keys: list[str]) -> dict[str, Any] | None:
-        """The current voiceover, if it was made from exactly these sentences."""
+        """The current voiceover, if it was made from exactly this recording."""
         if not proj["voiceover_id"] or "voiceover" in json.loads(proj["stale_flags"]):
             return None
         with self.db.connect() as conn:
@@ -115,13 +109,11 @@ class VoiceService:
             return status
 
     @staticmethod
-    def _over_budget_error(to_bill: int, budget: dict[str, Any], *, partial: bool) -> FvsError:
-        done = (" The sentences made so far are kept and will not be billed again."
-                if partial else "")
+    def _over_budget_error(to_bill: int, budget: dict[str, Any]) -> FvsError:
         return FvsError(
             ErrorCode.BUDGET_EXCEEDED,
             f"This needs about {to_bill:,} characters, but only {budget['left']:,} of "
-            f"today's {budget['limit']:,}-character voice budget are left.{done}",
+            f"today's {budget['limit']:,}-character voice budget are left.",
             "Ask the creator whether to go over today's budget; if they agree, call again "
             "with allow_over_budget=true. Otherwise wait until the budget resets at "
             f"{budget['resets_at']} (UTC).")
@@ -132,34 +124,31 @@ class VoiceService:
                  dry_run: bool = False, allow_over_budget: bool = False,
                  source: Source = "claude", step: JobContext | None = None
                  ) -> dict[str, Any]:
-        """Make the voiceover: inline when every sentence is cached or when ``step`` (a
+        """Make the voiceover: inline when its recording is cached or when ``step`` (a
         batch step) is given, otherwise as a ``voice`` job."""
         proj = self.projects.get_row(project)
         profile = self.profiles.get(voice)
-        sentences, keys, cached = self._plan(proj, profile)
-        missing: dict[str, int] = {}
-        for s, k in zip(sentences, keys, strict=True):
-            if k not in cached:
-                missing.setdefault(k, len(s["spoken"]))
-        to_bill = sum(missing.values())
-        reused = sum(len(s["spoken"]) for s, k in zip(sentences, keys, strict=True)
-                     if k in cached)
-        existing = self._up_to_date(proj, keys)
+        sentences, text, key, cached = self._plan(proj, profile)
+        to_bill = 0 if cached else len(text)
+        reused = len(text) if cached else 0
+        existing = self._up_to_date(proj, [key])
         budget = self.budget.status()
         ref = f"#{proj['number']}"
 
         if dry_run:
             return {
                 "dry_run": True, "project": proj["number"], "voice": profile.alias,
-                "sentences": len(sentences), "to_make": len(missing),
+                "sentences": len(sentences), "to_make": 0 if cached else 1,
                 "chars_to_bill": 0 if existing else to_bill,
                 "chars_reused": reused, "up_to_date": existing is not None,
                 "over_budget": not existing and to_bill > budget["left"],
                 "budget": budget, "quota": self.quota_status(fresh=True),
                 "summary": (f"The voiceover for {ref} is up to date; nothing to bill."
                             if existing else
-                            f"{ref}: {len(missing)} of {len(sentences)} sentences to make, "
-                            f"about {to_bill:,} characters to bill, {reused:,} reused; "
+                            f"{ref}: this script is already recorded; nothing to bill."
+                            if cached else
+                            f"{ref}: the whole script ({len(sentences)} sentences) in one "
+                            f"request, about {to_bill:,} characters to bill; "
                             f"{budget['left']:,} left in today's budget."),
             }
         if existing:
@@ -168,13 +157,13 @@ class VoiceService:
                                 unchanged=True)
         next_state(proj, "voiceover_made")
         if to_bill > budget["left"] and not allow_over_budget:
-            raise self._over_budget_error(to_bill, budget, partial=False)
+            raise self._over_budget_error(to_bill, budget)
         if to_bill > budget["left"]:
             self.activity.add(
                 f"Going over today's voice budget for {ref} by about "
                 f"{to_bill - budget['left']:,} characters, as the creator agreed.",
                 source=source, project_id=proj["id"])
-        if not missing:  # everything cached: joining is quick, do it now
+        if cached:  # already recorded: splitting and joining is quick, do it now
             return self._build(proj, profile, allow_over_budget=allow_over_budget,
                                source=source)
         if step is not None:
@@ -186,9 +175,9 @@ class VoiceService:
             "voice", {"voice": profile.alias, "script_version": proj["script_v"],
                       "allow_over_budget": allow_over_budget, "source": source},
             project_id=proj["id"], reuse_done=False,
-            idempotency_key="voice:" + hashlib.sha1("".join(keys).encode()).hexdigest())
-        self.activity.add(f"Started the voiceover for {ref}: {len(missing)} sentence(s) to "
-                          f"make, about {to_bill:,} characters.", source=source,
+            idempotency_key="voice:" + hashlib.sha1(key.encode()).hexdigest())
+        self.activity.add(f"Started the voiceover for {ref}: the whole script in one "
+                          f"request, about {to_bill:,} characters.", source=source,
                           project_id=proj["id"],
                           tool="fvs_voiceover_generate" if source == "claude" else None)
         return {"status": "generating", "job_id": job["id"], "project": proj["number"],
@@ -222,14 +211,13 @@ class VoiceService:
     # ---- making and joining ----------------------------------------------------------
 
     def _make(self, proj: dict[str, Any], profile: VoiceProfile, text: str, key: str,
-              previous_ids: list[str], allow_over_budget: bool) -> tuple[dict[str, Any], int]:
-        budget = self.budget.status()  # read every time: a new limit applies at once
+              allow_over_budget: bool) -> tuple[dict[str, Any], int]:
+        budget = self.budget.status()  # read again: a new limit applies at once
         if len(text) > budget["left"] and not allow_over_budget:
-            raise self._over_budget_error(len(text), budget, partial=True)
+            raise self._over_budget_error(len(text), budget)
         speech = self.client.speak(
             voice_id=profile.voice_id, model_id=profile.model_id, text=text,
-            voice_settings=profile.voice_settings(),
-            previous_request_ids=previous_ids if profile.stitching else None)
+            voice_settings=profile.voice_settings())
         audio_path = self.cache_dir / f"{key}.mp3"
         align_path = self.cache_dir / f"{key}.json"
         write_bytes_atomic(audio_path, speech.audio)
@@ -255,43 +243,40 @@ class VoiceService:
                cancelled: Callable[[], bool] | None = None) -> dict[str, Any]:
         import numpy as np
 
-        sentences, keys, cached = self._plan(proj, profile)
+        sentences, text, key, row = self._plan(proj, profile)
         billed = reused = 0
-        rows: list[dict[str, Any]] = []
-        for n, (s, key) in enumerate(zip(sentences, keys, strict=True)):
-            if cancelled is not None and cancelled():
-                raise JobCancelled()
-            row = cached.get(key)
-            if row is None:
-                previous = [r["request_id"] for r in rows[-STITCH_COUNT:]
-                            if r["request_id"] and _fresh(r["created_at"])]
-                row, chars = self._make(proj, profile, s["spoken"], key, previous,
-                                        allow_over_budget)
-                cached[key] = row
-                billed += chars
-            else:
-                reused += len(s["spoken"])
-            rows.append(row)
+        if cancelled is not None and cancelled():
+            raise JobCancelled()
+        if row is None:
             if progress is not None:
-                progress(0.9 * (n + 1) / len(sentences),
-                         f"Sentence {n + 1} of {len(sentences)}")
+                progress(0.1, "Recording the whole script")
+            row, billed = self._make(proj, profile, text, key, allow_over_budget)
+        else:
+            reused = len(text)
+        if progress is not None:
+            progress(0.9, "Cutting dead air and timing the sentences")
+
+        pcm, cuts = tighten(decode_pcm(Path(row["audio_path"]), SAMPLE_RATE, cancelled),
+                            SAMPLE_RATE)
+        alignment = json.loads(Path(row["alignment_path"]).read_text(encoding="utf-8"))
+        parts = split_sentences(move_alignment(alignment["alignment"], cuts, SAMPLE_RATE),
+                                joined([s["spoken"] for s in sentences])[1],
+                                len(pcm) / SAMPLE_RATE)
+        edges = [int(round(t0 * SAMPLE_RATE)) for t0, _, _ in parts] + [len(pcm)]
 
         chunks, timed, offset = [], [], 0.0
-        for s, row in zip(sentences, rows, strict=True):
-            pcm, cuts = tighten(decode_pcm(Path(row["audio_path"]), SAMPLE_RATE, cancelled),
-                                SAMPLE_RATE)
-            length = len(pcm) / SAMPLE_RATE
-            alignment = json.loads(Path(row["alignment_path"]).read_text(encoding="utf-8"))
-            moved_alignment = move_alignment(alignment["alignment"], cuts, SAMPLE_RATE)
+        for k, (s, (_, _, own)) in enumerate(zip(sentences, parts, strict=True)):
+            piece = pcm[edges[k]:edges[k + 1]]
+            length = len(piece) / SAMPLE_RATE
             words = [{**w, "start": round(w["start"] + offset, 3),
                       "end": round(w["end"] + offset, 3)}
-                     for w in caption_words(s["groups"], moved_alignment, length)]
+                     for w in caption_words(s["groups"], own, length)]
             timed.append({"i": s["i"], "start": round(offset, 3),
                           "end": round(offset + length, 3), "caption": s["caption"],
                           "spoken": s["spoken"], "pause_after_s": s["pause_after_s"],
                           "words": words})
             pause = int(round(s["pause_after_s"] * SAMPLE_RATE))
-            chunks += [pcm, np.zeros(pause, dtype=np.float32)]
+            chunks += [piece, np.zeros(pause, dtype=np.float32)]
             offset += length + pause / SAMPLE_RATE
         duration = round(offset, 3)
 
@@ -301,7 +286,7 @@ class VoiceService:
         write_wav(audio_path, np.concatenate(chunks), SAMPLE_RATE)
         timings = {"voiceover_id": vo_id, "voice": profile.alias,
                    "script_version": proj["script_v"], "duration_s": duration,
-                   "sample_rate": SAMPLE_RATE, "cache_keys": keys, "sentences": timed}
+                   "sample_rate": SAMPLE_RATE, "cache_keys": [key], "sentences": timed}
         write_text_atomic(timings_path, json.dumps(timings, ensure_ascii=False, indent=1))
 
         with self.db.transaction() as conn:

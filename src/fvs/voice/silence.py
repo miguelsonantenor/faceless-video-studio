@@ -1,11 +1,10 @@
-"""Taking ElevenLabs' dead air out of sentence audio.
+"""Taking ElevenLabs' dead air out of a recording.
 
-Each sentence comes back with its own silence before and after the words, and sometimes
-a long pause in the middle. Joined sentence by sentence, that added 3–4 s of dead air to
-a 30 s voiceover (gaps up to 0.9 s). :func:`tighten` keeps a short natural breath at
-each end, shortens long pauses inside the sentence, and reports the cuts so word
-timings can follow them. Pauses the script asks for (``[pause 0.5s]``) are added
-afterwards and are never cut.
+A recording comes back with silence before and after the words, and sometimes long
+pauses between them (gaps up to 0.9 s). :func:`tighten` keeps a short natural breath at
+each end, shortens long pauses to a breath, and reports the cuts so word timings can
+follow them. Pauses the script asks for (``[pause 0.5s]``) are added afterwards and are
+never cut.
 """
 
 from __future__ import annotations
@@ -15,8 +14,8 @@ from typing import Any
 FRAME_S = 0.01
 QUIET_DB = -40.0  # this far below the sentence's loudest 10 ms counts as silence
 LEAD_KEEP_S = 0.02  # kept before the first word
-TAIL_KEEP_S = 0.12  # kept after the last word: with the next lead, a ~0.14 s breath
-INNER_MAX_S = 0.25  # a pause inside the sentence is shortened to this
+TAIL_KEEP_S = 0.12  # kept after the last word
+INNER_MAX_S = 0.25  # a longer pause between words or sentences is shortened to this
 
 Cuts = list[tuple[int, int]]  # removed sample ranges [start, end) of the original audio
 

@@ -40,7 +40,7 @@ Out of scope for v1: posting to TikTok automatically, cloud hosting, several use
 - ISO/IEC/IEEE 29148:2018, requirements engineering (SRS outline)
 - MCP specification 2025-11-25 and its Streamable HTTP security rules; MCP Apps extension
 - Anthropic, *Writing effective tools for agents*
-- ElevenLabs API: speech with timestamps, request stitching, pauses, errors, subscription
+- ElevenLabs API: speech with timestamps, pauses, errors, subscription
 - FFmpeg filters documentation
 - TikTok Community Guidelines (originality) and AI-generated content policy
 
@@ -99,7 +99,7 @@ Two rules guide the design:
 ### 2.5 Assumptions and dependencies
 
 - **A-1** Clips are ones the creator owns or may use. FVS does not check rights.
-- **A-2** ElevenLabs keeps these endpoints: speech with timestamps (`/v1/text-to-speech/{voice_id}/with-timestamps`, with `previous_request_ids` for stitching) and the user subscription (`/v1/user/subscription`).
+- **A-2** ElevenLabs keeps these endpoints: speech with timestamps (`/v1/text-to-speech/{voice_id}/with-timestamps`, ) and the user subscription (`/v1/user/subscription`).
 - **A-3** Claude Desktop shows Claude the images that MCP tools return.
 - **A-4** Claude Desktop supports MCP Apps (interactive views inside the chat). Used only for SEE-8, with the web app as fallback.
 
@@ -217,10 +217,10 @@ There are 99 functional requirements in 15 groups. Priority uses MoSCoW: Must, S
 
 | ID | Requirement | Priority | Phase |
 | --- | --- | --- | --- |
-| VO-1 | Generate the voiceover sentence by sentence with ElevenLabs' with-timestamps endpoint; work out word and sentence timings for the whole voiceover | Must | P1 |
-| VO-2 | Keep the voice consistent across sentences with request stitching, where the model supports it | Should | P1 |
+| VO-1 | Generate the whole voiceover in one request to ElevenLabs' with-timestamps endpoint; work out word and sentence timings from its character timings | Must | P1 |
+| VO-2 | Keep the voice flowing across sentences (one take for the whole script) and cut its dead air | Should | P1 |
 | VO-3 | Insert `[pause]` markup as exact silence and shift all later timings | Must | P1 |
-| VO-4 | Cache each sentence by its spoken text, voice, model and settings, so unchanged sentences are never paid for again | Must | P1 |
+| VO-4 | Cache each recording by its spoken text, voice, model and settings, so an unchanged script is never paid for again | Must | P1 |
 | VO-5 | Support named voice profiles (voice ID, model, stability, similarity, style, speed, language), created in Settings, one of them the default | Must | P1 |
 | VO-6 | Enforce a daily character budget; a dry run reports characters to be billed, budget left today and ElevenLabs characters left this period with the reset date | Must | P1 |
 | VO-7 | Turn ElevenLabs errors into clear ones: bad key, quota used up, text too long, too busy (retry with backoff, at most 2 requests at once), invalid input | Must | P1 |
@@ -450,7 +450,7 @@ P1 is accepted when all 15 checks below pass on a fixed test set: a landscape cl
 | AC-5 | Original sound and music drop by at least 10 dB while the voice speaks | Loudness in voice and non-voice windows | AUD-2 |
 | AC-6 | A segment cued to a sentence starts within one frame of that sentence | 20 sampled cues against the resolved timeline and the render | EDT-2, VO-1 |
 | AC-7 | The video ends 0.3–1.0 s after the last word, and the render transcript matches at least 95% of the script words | QA report on every output | QA-1 |
-| AC-8 | An unchanged script bills 0 characters; changing one sentence bills only that sentence; an over-budget call without `allow_over_budget` is refused | Cost ledger | VO-4, VO-6, MCP-8 |
+| AC-8 | An unchanged script bills 0 characters; a changed script bills the whole script once; an over-budget call without `allow_over_budget` is refused | Cost ledger | VO-4, VO-6, MCP-8 |
 | AC-9 | Paths outside the folders and FFmpeg flags are refused; the input folder is byte-for-byte unchanged; `/mcp` without the token returns 401 and a foreign Origin returns 403; the API key never appears in a tool result, API response or log | Negative tests, checksums, log search | LIB-2, MCP-9, MCP-10, NFR-S1, NFR-S2 |
 | AC-10 | Killing the app mid-render leaves no broken file and the job is queued again or fails cleanly; closing Claude Desktop mid-batch does not stop the batch; `resume_batch` finishes the rest | Fault-injection tests | NFR-R1, BAT-3, BAT-4 |
 | AC-11 | Every tool result in the AC-1 run is under 1 MB and returned within 20 s | Tool-call log | MCP-3, MCP-4 |
@@ -492,8 +492,8 @@ Each requirement group is verified by one main method: Test (automated), Demonst
 | --- | --- | --- |
 | TikTok keeps unoriginal content with no new or creative changes out of the For You feed, and repeated cases can affect the whole account | Low reach | An original script per video, real editing, narration-timed shots, footage the creator owns or has licensed |
 | TikTok requires a label on realistic AI-generated content | Content flagged | EXP-2 reminder |
-| Sentence-by-sentence voice can sound joined up wrongly between sentences | Lower quality | Request stitching (VO-2); not available on Eleven v3, so the default voice profile uses a model that supports it |
-| ElevenLabs spending runs over | Cost | Daily budget, dry runs, sentence cache, quota shown from the subscription endpoint |
+| Voice made sentence by sentence sounds like separate statements joined together | Lower quality | The whole script is spoken in one request (VO-1, VO-2); any edit bills the whole script again |
+| ElevenLabs spending runs over | Cost | Daily budget, dry runs, recording cache, quota shown from the subscription endpoint |
 | Claude Desktop limits: results around 1 MB, calls reported to time out near 45 s | Failed calls | 20 s tool limit, jobs, small images (MCP-3, MCP-4) |
 | MCP clients differ: Claude Desktop reads resources only when attached, has no elicitation, and MCP Apps rendering has open bug reports | Claude misses information; the in-chat view fails | Tools only (MCP-1); questions in chat; web app link as fallback (SEE-8) |
 | A local HTTP MCP address can be reached by web pages through DNS rebinding | Tools called by a malicious page | Token, Host and Origin checks (MCP-10, NFR-S1) |

@@ -33,10 +33,10 @@ SCR-4,Estimate the spoken length and say whether it fits the target length,Must,
 SCR-5,v1 supports languages written with spaces between words; scripts in other scripts are refused with a clear error,Must,P1
 SCR-6,"Store a channel style guide (tone, audience, call-to-action rules, banned words), return it with the guide, and check scripts against it",Should,P2
 SCR-7,Support `[voice: alias]` lines for two-voice scripts,Could,P3
-VO-1,Generate the voiceover sentence by sentence with ElevenLabs' with-timestamps endpoint; work out word and sentence timings for the whole voiceover,Must,P1
-VO-2,"Keep the voice consistent across sentences with request stitching, where the model supports it",Should,P1
+VO-1,Generate the whole voiceover in one request to ElevenLabs' with-timestamps endpoint; work out word and sentence timings from its character timings,Must,P1
+VO-2,Keep the voice flowing across sentences (one take for the whole script) and cut its dead air,Should,P1
 VO-3,Insert `[pause]` markup as exact silence and shift all later timings,Must,P1
-VO-4,"Cache each sentence by its spoken text, voice, model and settings, so unchanged sentences are never paid for again",Must,P1
+VO-4,"Cache each recording by its spoken text, voice, model and settings, so an unchanged script is never paid for again",Must,P1
 VO-5,"Support named voice profiles (voice ID, model, stability, similarity, style, speed, language), created in Settings, one of them the default",Must,P1
 VO-6,"Enforce a daily character budget; a dry run reports characters to be billed, budget left today and ElevenLabs characters left this period with the reset date",Must,P1
 VO-7,"Turn ElevenLabs errors into clear ones: bad key, quota used up, text too long, too busy (retry with backoff, at most 2 requests at once), invalid input",Must,P1

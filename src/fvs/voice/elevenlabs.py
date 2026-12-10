@@ -110,12 +110,8 @@ class ElevenLabs:
                        f"Try again in about {wait:.0f} seconds.")
 
     def speak(self, *, voice_id: str, model_id: str, text: str,
-              voice_settings: dict[str, Any],
-              previous_request_ids: list[str] | None = None) -> Speech:
-        body: dict[str, Any] = {"text": text, "model_id": model_id,
-                                "voice_settings": voice_settings}
-        if previous_request_ids:
-            body["previous_request_ids"] = previous_request_ids[-3:]
+              voice_settings: dict[str, Any]) -> Speech:
+        body = {"text": text, "model_id": model_id, "voice_settings": voice_settings}
         resp = self._request("POST", f"/v1/text-to-speech/{voice_id}/with-timestamps",
                              params={"output_format": OUTPUT_FORMAT}, json=body)
         data = resp.json()

@@ -19,11 +19,10 @@ def _speak(fake: FakeElevenLabs, **kw: object):
 
 def test_speak_sends_the_sentence_and_reads_audio_timings_and_cost() -> None:
     fake = FakeElevenLabs()
-    speech = _speak(fake, previous_request_ids=["a", "b", "c", "d"])
+    speech = _speak(fake)
     call = fake.calls[0]
     assert call["path"] == "/v1/text-to-speech/v1/with-timestamps"
     assert call["output_format"] == "mp3_44100_128" and call["key"] == "sk_test_key"
-    assert call["previous_request_ids"] == ["b", "c", "d"]
     assert call["voice_settings"] == SETTINGS
     assert speech.audio == b"ID3-fake-mp3" and speech.request_id == "req1"
     assert speech.chars_billed == 12 and len(speech.alignment["characters"]) == 12

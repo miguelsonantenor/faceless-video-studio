@@ -1,9 +1,9 @@
-"""Character timings → caption word timings (DS 5.4 step 5)."""
+"""Character timings → sentence and caption word timings (DS 5.4 step 5)."""
 
 from __future__ import annotations
 
 from fvs.script.markup import parse_script
-from fvs.voice.timing import caption_words, word_times
+from fvs.voice.timing import caption_words, joined, split_sentences, word_times
 
 
 def even_alignment(text: str, seconds_per_char: float = 0.1) -> dict:
@@ -49,3 +49,29 @@ def test_word_count_mismatch_spreads_by_length() -> None:
     assert [w["word"] for w in words] == ["It", "costs", "$5", "now."]
     assert words[0]["start"] == 0.0 and words[-1]["end"] == 2.6
     assert all(a["end"] <= b["start"] + 1e-9 for a, b in zip(words, words[1:], strict=False))
+
+
+def test_sentences_join_into_one_text_with_their_spans() -> None:
+    text, spans = joined(["Hi there.", " Bye. ", "Ok."])
+    assert text == "Hi there. Bye. Ok."
+    assert [text[a:b] for a, b in spans] == ["Hi there.", "Bye.", "Ok."]
+
+
+def test_sentences_meet_in_the_middle_of_the_breath_between_them() -> None:
+    text, spans = joined(["Hi there.", "Bye."])
+    parts = split_sentences(even_alignment(text), spans, 1.4)
+    # "Hi there." ends at 0.9 s, the space runs to 1.0 s, "Bye." starts at 1.0 s.
+    assert [(round(a, 3), round(b, 3)) for a, b, _ in parts] == [(0.0, 0.95), (0.95, 1.4)]
+    first, second = (own for _, _, own in parts)
+    assert "".join(first["characters"]) == "Hi there."
+    assert "".join(second["characters"]) == "Bye."
+    # Each sentence's timings count from its own start.
+    assert round(second["character_start_times_seconds"][0], 3) == 0.05
+    assert [w for w, _, _ in word_times(second)] == ["Bye."]
+
+
+def test_a_normalised_recording_is_split_in_proportion() -> None:
+    text, spans = joined(["Ab.", "Cd."])  # 7 characters sent
+    parts = split_sentences(even_alignment("Abc. Cde."), spans, 0.9)  # 9 came back
+    assert len(parts) == 2 and parts[0][0] == 0 and parts[-1][1] == 0.9
+    assert parts[0][1] == parts[1][0]

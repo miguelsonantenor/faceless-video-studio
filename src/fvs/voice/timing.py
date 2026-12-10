@@ -1,4 +1,4 @@
-"""From ElevenLabs character timings to caption word timings (DS 5.4 step 5)."""
+"""From ElevenLabs character timings to sentence and caption word timings (DS 5.4 step 5)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,59 @@ def word_times(alignment: dict[str, list[Any]]) -> list[tuple[str, float, float]
         else:
             current.append((ch, start, end))
     return words
+
+
+def joined(spoken: list[str]) -> tuple[str, list[tuple[int, int]]]:
+    """The sentences as one text, joined by single spaces, and each one's character span."""
+    parts: list[str] = []
+    spans: list[tuple[int, int]] = []
+    at = 0
+    for text in spoken:
+        text = text.strip()
+        if parts and text:
+            at += 1  # the space before it
+        spans.append((at, at + len(text)))
+        if text:
+            parts.append(text)
+            at += len(text)
+    return " ".join(parts), spans
+
+
+def split_sentences(alignment: dict[str, list[Any]], spans: list[tuple[int, int]],
+                    duration_s: float) -> list[tuple[float, float, dict[str, list[Any]]]]:
+    """Each sentence's (start, end) in a recording of the whole script, with its own
+    character timings counted from its start.
+
+    Sentences meet in the middle of the breath between them, so together they cover the
+    whole recording. If ElevenLabs returned more or fewer characters than were sent (it
+    can normalise text), the spans are scaled to fit.
+    """
+    chars = alignment["characters"]
+    starts = alignment["character_start_times_seconds"]
+    ends = alignment["character_end_times_seconds"]
+    scale = len(chars) / max(1, spans[-1][1]) if spans else 1.0
+    ranges = [(round(a * scale), round(b * scale)) for a, b in spans]
+
+    def spoken(a: int, b: int) -> tuple[float, float] | None:
+        idx = [i for i in range(a, min(b, len(chars))) if not chars[i].isspace()]
+        return (float(starts[idx[0]]), float(ends[idx[-1]])) if idx else None
+
+    times = [spoken(a, b) for a, b in ranges]
+    cuts = [0.0]
+    for k in range(len(spans) - 1):
+        before = next((t[1] for t in reversed(times[:k + 1]) if t), cuts[-1])
+        after = next((t[0] for t in times[k + 1:] if t), duration_s)
+        cuts.append(min(max((before + after) / 2, cuts[-1]), duration_s))
+    cuts.append(duration_s)
+
+    out = []
+    for k, (a, b) in enumerate(ranges):
+        t0 = cuts[k]
+        sub = {"characters": chars[a:b],
+               "character_start_times_seconds": [float(t) - t0 for t in starts[a:b]],
+               "character_end_times_seconds": [float(t) - t0 for t in ends[a:b]]}
+        out.append((t0, cuts[k + 1], sub))
+    return out
 
 
 def _spread(out: list[dict[str, Any]], group: dict[str, Any], start: float,

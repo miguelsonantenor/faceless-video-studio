@@ -2,7 +2,7 @@
 
 - One sentence per line. A script written as one line is split at ``.``, ``!``, ``?``.
 - ``[pause 0.8]`` adds 0.1–3 s of silence after the text before it (and ends that
-  sentence there, since voice is made sentence by sentence).
+  sentence there, since the silence goes between sentences).
 - ``{1,000|one thousand}`` shows the first form in captions and speaks the second.
 - ``*word*`` marks caption emphasis; it may cover several words and pairs.
 

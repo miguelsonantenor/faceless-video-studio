@@ -682,9 +682,11 @@ def build_registry() -> Registry:
                        'lightning.\\nThen the whole sky lights up.", "hook": "Volcanoes '
                        'make lightning"}'))
     r.add(Tool("fvs_voiceover_generate", "Make the voiceover", "Make the voiceover for one "
-               "project from its latest script, sentence by sentence, with ElevenLabs. "
-               "COSTS MONEY: ElevenLabs charges per character, but unchanged sentences are "
-               "reused free. Use dry_run first for batches. If it fails with "
+               "project from its latest script, the whole script in one ElevenLabs "
+               "request so it flows like one take, with dead air cut. COSTS MONEY: "
+               "ElevenLabs charges per character for the whole script, so any edit bills "
+               "it again; an unchanged script is free. Use dry_run first for batches. "
+               "If it fails with "
                "BUDGET_EXCEEDED, ask the creator in chat, then call again with "
                "allow_over_budget. Returns every sentence's start and end time; use them "
                "as cues in the Edit Spec. If fit is 'too_long', shorten the script with "

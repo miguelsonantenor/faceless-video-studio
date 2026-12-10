@@ -92,7 +92,7 @@ Twelve decisions shape the system. Each lists the option chosen, why, and what w
 | ADR-7  | Our own **job tools** for long work                                                                                                                                                           | Works in every MCP client today                                                                                                                                                                          | MCP Tasks (experimental, moving to an extension)                                                                    |
 | ADR-8  | **Tools only for Claude**: no MCP resources, no elicitation, no audio content. Image tools return images plus their data as JSON text                                                         | Claude Desktop reads resources only when the creator attaches them, has no elicitation, and Claude cannot hear (C-5, C-6); a reported Claude Code bug drops images when structured data is also returned | Resources for schema and project state; elicitation for cost questions                                              |
 | ADR-9  | **One render per spec version**, at full quality; the reviewed file is the exported file                                                                                                      | No mismatch between what was approved and what is posted; one QA run; simpler lifecycle                                                                                                                  | A low-resolution preview plus a final render                                                                        |
-| ADR-10 | **Sentence-level voice** with request stitching, sentence cache and pauses inserted as silence                                                                                                | Gives sentence timings for narration-timed edits, bills only changed sentences, makes pauses exact and model-independent                                                                                 | One request for the whole script; SSML break tags (not supported on Eleven v3 and v4, at most 3 s)                  |
+| ADR-10 | **One-take voice**: the whole script in one request, split into sentences by its timings, pauses inserted as silence                                                                                                | Flows like one take on every model (sentence-by-sentence requests sounded like separate statements on Eleven v3, which cannot stitch), still gives sentence timings, makes pauses exact                                                                                 | Sentence-level requests with stitching (bills only changed sentences); SSML break tags (not supported on Eleven v3 and v4, at most 3 s)                  |
 | ADR-11 | **Segments are cued to sentences or words**; the engine works out their lengths                                                                                                               | Shots follow the narration even when the voice is regenerated with a different length                                                                                                                    | Fixed in/out times set by Claude                                                                                    |
 | ADR-12 | Spending over budget needs an **`allow_over_budget` flag** that Claude sets after asking the creator, recorded in the activity feed                                                           | Simple, works for batches and overnight runs                                                                                                                                                             | Short-lived confirmation tokens                                                                                     |
 
@@ -110,7 +110,7 @@ The system has 18 components with one job each. Only the Analyzer, Perception se
 | Analyzer           | `fvs.analyze`   | ffprobe details, scenes, black and frozen stretches, loudness, letterbox, silences, Whisper transcript; caches by clip hash                                                                        | FFmpeg, faster-whisper           | ANA-1–10                                   |
 | Perception service | `fvs.see`       | Frames at times from clips, renders or a spec (single-frame renders of the compiled graph); storyboards; contact sheets; "listen" (Whisper on the voiceover or render, word diff, loudness charts) | Compiler, FFmpeg, faster-whisper | SEE-1–8                                    |
 | Script service     | `fvs.script`    | Script versions, markup parsing, sentence split, length estimate, style-guide lint                                                                                                                 | DB, Voice profiles               | SCR-1–7                                    |
-| Voice service      | `fvs.voice`     | Sentence-level ElevenLabs calls with stitching, sentence cache, pauses as silence, timings, budget, quota, ledger                                                                                  | ElevenLabs API, FFmpeg, DB       | VO-1–8                                     |
+| Voice service      | `fvs.voice`     | One ElevenLabs request per script, recording cache, dead air cut, pauses as silence, timings, budget, quota, ledger                                                                                  | ElevenLabs API, FFmpeg, DB       | VO-1–8                                     |
 | Planner            | `fvs.plan`      | Proposes an Edit Spec: assigns scenes to sentences, applies the template and fit rules                                                                                                             | Analyzer, Voice, Templates       | EDT-1, EDT-5                               |
 | Validator          | `fvs.spec`      | Pydantic schema plus rules; cue resolution; every error with its path and a fix                                                                                                                    | Analyzer, Voice, Assets          | EDT-2–4                                    |
 | Compiler           | `fvs.compile`   | Edit Spec → render plan: inputs, filter graph, ASS file, output settings                                                                                                                           | Assets, Voice                    | RND-1, EDT-6–12, CAP-1–7, AUD-1–7, OVL-1–6 |
@@ -224,15 +224,15 @@ Scripts use one sentence per line. Markup: `[pause 0.8]` adds 0.1–3 s of silen
 
 1.  Parse the script into sentences, each with its spoken text, caption text, pauses and emphasis.
 
-2.  For each sentence, build a cache key from the spoken text, voice ID, model and settings. A cache hit is reused at no cost.
+2.  Join the sentences' spoken text into one text and build a cache key from it, the voice ID, model and settings. A cache hit is reused at no cost.
 
-3.  For each miss, call `POST /v1/text-to-speech/{voice_id}/with-timestamps` with the spoken text and, where the model allows, the request IDs of the previous sentences (up to 3) for stitching. Calls for one project run in order, because stitching needs the earlier requests to have finished; at most 2 run at once across projects.
+3.  On a miss, call `POST /v1/text-to-speech/{voice_id}/with-timestamps` once with the whole text, so the voice flows from one sentence to the next like one take. At most 2 requests run at once across projects.
 
-4.  Record the characters billed per call in the ledger (the response headers report the character cost).
+4.  Record the characters billed in the ledger (the response headers report the character cost).
 
-5.  Turn the character timings into word timings, and map spoken words back to caption words for `{display|spoken}` pairs.
+5.  Cut the recording's dead air (a short breath kept, longer pauses shortened to 0.25 s) and move the character timings with the cuts. Split the recording into sentences in the middle of the breath between them, turn each sentence's character timings into word timings, and map spoken words back to caption words for `{display|spoken}` pairs.
 
-6.  Join the sentence audio with the requested silences, shift all timings, and save one voice track plus a timings file.
+6.  Insert the requested silences between the sentences, shift all timings, and save one voice track plus a timings file.
 
 7.  Return each sentence's start and end, the total length, whether it fits, the characters billed and reused, and the budget and quota left. Quota comes from `GET /v1/user/subscription` (`character_limit` minus `character_count`, and the reset time).
 
@@ -267,7 +267,7 @@ All state lives in one SQLite file plus a workspace folder. Clips and projects a
 | `project_clips`   | project_id, clip_id, position                                                                                                                                       | Which clips a project may use                                        |
 | `script_versions` | project_id, version, title, voiceover_text, hook, post_caption, hashtags, language, notes, est_seconds, author (claude or creator)                                  | Never edited, only added                                             |
 | `sentences`       | script_version_id, i, spoken_text, caption_text, pause_after_s, emphasis                                                                                            | Parsed from the markup                                               |
-| `voice_sentences` | cache_key, voice_alias, model_id, audio_path, alignment_path, duration_s, chars_billed, request_id                                                                  | The sentence cache (VO-4)                                            |
+| `voice_sentences` | cache_key, voice_alias, model_id, audio_path, alignment_path, duration_s, chars_billed, request_id                                                                  | The recording cache (VO-4)                                            |
 | `voiceovers`      | id, project_id, script_version, voice_alias, audio_path, timings_path, duration_s, chars_billed, chars_reused                                                       | One voice track with sentence and word timings                       |
 | `edit_specs`      | project_id, version, spec_json, spec_hash, schema_version, template_version                                                                                         | `spec_hash` identifies renders                                       |
 | `renders`         | id, project_id, spec_hash, path, duration_s, bytes, qa_report, contact_sheet_path, command_log                                                                      | One per spec hash                                                    |
@@ -295,7 +295,7 @@ Folder paths, the port and the API key live in `~/.fvs/config.toml`, not in the 
     fvs.db
     logs/fvs.log                # structured log, rotated daily
     cache/<clip_hash>/          # probe.json, analysis.json, frames/, transcript.json
-    voice/<cache_key>.mp3       # sentence cache, with <cache_key>.json timings
+    voice/<cache_key>.mp3       # recording cache, with <cache_key>.json timings
     projects/<NN>-<slug>/
       voice/                    # voiceover track and timings per version
       specs/                    # v1.json, v2.json …
@@ -428,7 +428,7 @@ Every error sets the error flag and returns `{code, message, fix, example}`.
 ``` json
 {
   "name": "fvs_voiceover_generate",
-  "description": "Make the voiceover for one project from its latest script, sentence by sentence, with ElevenLabs. COSTS MONEY: ElevenLabs charges per character, but unchanged sentences are reused free. Use dry_run first for batches. If it fails with BUDGET_EXCEEDED, ask the creator in chat, then call again with allow_over_budget. Returns every sentence's start and end time; use them as cues in the Edit Spec. If fit is 'too_long', shorten the script with fvs_script_save.",
+  "description": "Make the voiceover for one project from its latest script, the whole script in one ElevenLabs request so it flows like one take, with dead air cut. COSTS MONEY: ElevenLabs charges per character for the whole script, so any edit bills it again; an unchanged script is free. Use dry_run first for batches. If it fails with BUDGET_EXCEEDED, ask the creator in chat, then call again with allow_over_budget. Returns every sentence's start and end time; use them as cues in the Edit Spec. If fit is 'too_long', shorten the script with fvs_script_save.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -549,7 +549,7 @@ Folders, the port and the API key are in `~/.fvs/config.toml`. Everything else (
 | Resource    | Plan                                                                                                                                 |
 |-------------|--------------------------------------------------------------------------------------------------------------------------------------|
 | CPU and GPU | Renders at once: default automatic (half the CPU cores with software encoding; 2 with hardware encoding, P4); can be set in Settings |
-| ElevenLabs  | At most 2 requests at once; sentences of one project in order (stitching)                                                            |
+| ElevenLabs  | At most 2 requests at once; one request per voiceover                                                            |
 | Disk        | Caches can be cleared; renders older than 30 days and not exported are deleted; warning below 5 GB free                              |
 | Memory      | Whisper `small` model, int8 (under about 1 GB), loaded on first use and unloaded when idle                                           |
 | Speed       | Analysis cached by hash; still frames rendered at 288×512; renders reused by spec hash (RND-5)                                       |
