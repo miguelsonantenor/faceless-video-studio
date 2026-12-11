@@ -313,14 +313,6 @@ class RenderService:
             row = self.projects.get_row(proj["id"], conn)
             self.projects.advance(conn, row, "render_done", fields={"render_id": render_id},
                                   stale_remove=("render",))
-        # The render is saved and can be checked and exported now; the app player's H.264
-        # copy of an HEVC or HDR render comes after it, as its own step.
-        ctx.progress(0.95, "Making the player's copy")
-        try:
-            playable(final, self.settings.get().performance.device)
-        except FvsError as exc:
-            log.warning("preview_failed", project=proj["number"], error=exc.message)
-        seconds = round(time.monotonic() - started, 1)
         summary = (f"Rendered #{proj['number']}: a {info.duration_s:.1f} s video in "
                    f"{render_seconds:.0f} s. {report['summary']}")
         export = None
@@ -334,6 +326,14 @@ class RenderService:
                                 f"{exc.message if isinstance(exc, FvsError) else exc}")
             else:
                 summary += " Exported, as it passed every check."
+        # The render is saved and exported now; the app player's H.264 copy of an HEVC or
+        # HDR render comes after, as its own step.
+        ctx.progress(0.95, "Making the player's copy")
+        try:
+            playable(final, self.settings.get().performance.device)
+        except FvsError as exc:
+            log.warning("preview_failed", project=proj["number"], error=exc.message)
+        seconds = round(time.monotonic() - started, 1)
         return {"project": proj["number"], "render_id": render_id, "path": str(final),
                 "duration_s": info.duration_s, "bytes": final.stat().st_size,
                 "seconds": seconds, "render_seconds": render_seconds, "warnings": warnings,

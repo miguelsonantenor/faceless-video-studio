@@ -6,7 +6,7 @@ and the batch carries on with the others. The whole batch's characters are check
 against today's budget before it starts; going over needs ``allow_over_budget``, which
 Claude sets only after the creator agreed in chat, and that is recorded.
 
-Every step is safe to run twice (cached sentences, unchanged specs, renders reused by
+Every step is safe to run twice (cached recordings, unchanged specs, renders reused by
 hash), so a batch re-queued after a restart picks up where it stopped.
 """
 

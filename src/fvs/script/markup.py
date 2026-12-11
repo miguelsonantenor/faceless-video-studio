@@ -32,8 +32,10 @@ _TOKEN = re.compile(r"\[(?P<tag>[^\]]*)\]"
                     r"|(?P<word>[^\s*{}\[\]]+)")
 _INNER = re.compile(r"\[(?P<tag>[^\]]*)\]"
                     r"|\{(?P<cap>[^{}|]*)\|(?P<spk>[^{}|]*)\}|(?P<word>[^\s*{}\[\]]+)")
-# Sentence end: . ! ? … then any closing quotes, brackets or emphasis stars, then space.
-_SENTENCE_END = re.compile(r"([.!?…][\"'”’)\]*]*)\s+")
+# Sentence end: . ! ? … then any closing quotes, brackets, emphasis stars or voice
+# directions, then space.
+_SENTENCE_END = re.compile(r"([.!?…][\"'”’)\]*]*(?:\[[^\]]*\])*)\s+")
+_PUNCTUATION = re.compile(r"[^\w\s]+")
 
 # Scripts not written with spaces between words (SCR-5): Thai, Lao, Myanmar, Khmer,
 # Japanese kana and CJK ideographs.
@@ -153,15 +155,23 @@ def _stray(fragment: str, line: str) -> FvsError:
 
 
 def _groups(text: str, line: str) -> list[dict[str, Any]]:
-    """Token groups; tokens with no space between them (``*word*,``) are glued."""
+    """Token groups; tokens with no space between them (``*word*,``) are glued. A voice
+    direction stays its own group, and punctuation right after one (``it [laughs].``)
+    goes to the word before it, so no caption word is a lone mark."""
     groups: list[dict[str, Any]] = []
     prev_end = -1
     for start, end, g in _atoms(text, 0, False, _TOKEN, line):
-        if groups and start == prev_end and not (is_direction(g) or is_direction(groups[-1])):
+        glued = groups and start == prev_end
+        words = [x for x in groups if not is_direction(x)]
+        if glued and not (is_direction(g) or is_direction(groups[-1])):
             last = groups[-1]
             last["caption"] += g["caption"]
             last["spoken"] += g["spoken"]
             last["emph"] = last["emph"] or g["emph"]
+        elif (glued and words and is_direction(groups[-1]) and g["caption"] == g["spoken"]
+              and _PUNCTUATION.fullmatch(g["caption"])):
+            words[-1]["caption"] += g["caption"]
+            words[-1]["spoken"] += g["spoken"]
         else:
             groups.append(dict(g))
         prev_end = end

@@ -80,8 +80,10 @@ class VoiceService:
                   and Path(row["alignment_path"]).exists() else None)
         return sentences, text, key, cached
 
-    def _up_to_date(self, proj: dict[str, Any], keys: list[str]) -> dict[str, Any] | None:
-        """The current voiceover, if it was made from exactly this recording."""
+    def _up_to_date(self, proj: dict[str, Any], profile: VoiceProfile,
+                    sentences: list[dict[str, Any]], key: str) -> dict[str, Any] | None:
+        """The current voiceover, if it was made from exactly this recording, or sentence
+        by sentence (before one-take recordings) from exactly these sentences."""
         if not proj["voiceover_id"] or "voiceover" in json.loads(proj["stale_flags"]):
             return None
         with self.db.connect() as conn:
@@ -90,7 +92,10 @@ class VoiceService:
         if row is None or not Path(row["timings_path"]).exists():
             return None
         timings = json.loads(Path(row["timings_path"]).read_text(encoding="utf-8"))
-        return dict(row) | {"timings": timings} if timings["cache_keys"] == keys else None
+        made = timings["cache_keys"]
+        if made == [key] or made == [profile.cache_key(s["spoken"]) for s in sentences]:
+            return dict(row) | {"timings": timings}
+        return None
 
     def quota_status(self, *, fresh: bool = False) -> dict[str, Any]:
         """The ElevenLabs quota left. The web app shows it on every screen, so the answer
@@ -132,14 +137,14 @@ class VoiceService:
         sentences, text, key, cached = self._plan(proj, profile)
         to_bill = 0 if cached else len(text)
         reused = len(text) if cached else 0
-        existing = self._up_to_date(proj, [key])
+        existing = self._up_to_date(proj, profile, sentences, key)
         budget = self.budget.status()
         ref = f"#{proj['number']}"
 
         if dry_run:
             return {
                 "dry_run": True, "project": proj["number"], "voice": profile.alias,
-                "sentences": len(sentences), "to_make": 0 if cached else 1,
+                "sentences": len(sentences), "to_make": 0 if existing or cached else 1,
                 "chars_to_bill": 0 if existing else to_bill,
                 "chars_reused": reused, "up_to_date": existing is not None,
                 "over_budget": not existing and to_bill > budget["left"],

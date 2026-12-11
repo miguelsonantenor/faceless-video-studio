@@ -207,3 +207,23 @@ def test_voice_directions_reach_the_voice_but_not_the_timings(vcore: Core,
     timings = vcore.voice.timings(vcore.projects.get_row(n))
     words = [w["word"] for s in timings["sentences"] for w in s["words"]]
     assert words == "The volcano makes its own lightning. Nobody knows why.".split()
+
+
+def test_a_voiceover_made_sentence_by_sentence_stays_current(vcore: Core,
+                                                              fake: FakeElevenLabs) -> None:
+    """Voiceovers made before one-take recordings list a key per sentence; an unchanged
+    script must not be recorded and billed again."""
+    n = _scripted(vcore)
+    _voice(vcore, n)
+    row = vcore.projects.get_row(n)
+    with vcore.db.connect() as conn:
+        path = Path(conn.execute("SELECT timings_path FROM voiceovers WHERE id = ?",
+                                 (row["voiceover_id"],)).fetchone()[0])
+    timings = json.loads(path.read_text(encoding="utf-8"))
+    profile = vcore.profiles.get()
+    timings["cache_keys"] = [profile.cache_key(s["spoken"])
+                             for s in vcore.scripts.sentences_for_voice(row)]
+    path.write_text(json.dumps(timings), encoding="utf-8")
+    assert vcore.voice.generate(n, dry_run=True)["chars_to_bill"] == 0
+    again = vcore.voice.generate(n)
+    assert again["unchanged"] and len(fake.calls) == 1

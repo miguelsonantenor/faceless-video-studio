@@ -480,7 +480,7 @@ sequenceDiagram
   Claude->>FVS: fvs_script_save
   FVS-->>Claude: numbered sentences, fit
   Claude->>FVS: fvs_voiceover_generate
-  FVS->>ElevenLabs: one call per sentence
+  FVS->>ElevenLabs: one call for the whole script
   ElevenLabs-->>FVS: audio + timings
   FVS-->>Claude: sentence timings
   Claude->>FVS: fvs_edit_plan

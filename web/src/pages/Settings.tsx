@@ -327,8 +327,8 @@ function Voices({ onSaved }: { onSaved: (m: string) => void }) {
           </li>
         ))}
       </ul>
-      <span className="tiny muted">Eleven v3 is the most expressive; it does not stitch
-        sentences together, so each sentence is made on its own.</span>
+      <span className="tiny muted">Every voiceover is made in one take. Eleven v4 and v3
+        are the most expressive and follow voice directions such as [laughs].</span>
     </div>
   );
 }

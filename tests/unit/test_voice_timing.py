@@ -87,3 +87,12 @@ def test_voice_directions_take_no_caption_words_or_time() -> None:
     bare = caption_words(s.groups, even_alignment("It is here."), 3.0)
     assert [w["word"] for w in bare] == ["It", "is", "here."]
     assert [w for w, _, _ in word_times(even_alignment(s.spoken))] == ["It", "is", "here."]
+
+
+def test_a_direction_inside_a_pair_is_not_a_timed_word() -> None:
+    (s,) = parse_script("Look {wow|[laughs] wow} there.")
+    words = caption_words(s.groups, even_alignment(s.spoken), 3.0)
+    wow = s.spoken.index("wow")
+    assert [w["word"] for w in words] == ["Look", "wow", "there."]
+    assert (words[1]["start"], words[1]["end"]) == (round(wow * 0.1, 3),
+                                                     round((wow + 3) * 0.1, 3))

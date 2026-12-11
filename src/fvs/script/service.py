@@ -210,7 +210,7 @@ class ScriptService:
         scripts: dict[int, list[str]] = {}
         same: set[int] = set()
         for r in rows:
-            scripts.setdefault(r["number"], []).append(r["spoken_text"])
+            scripts.setdefault(r["number"], []).append(without_directions(r["spoken_text"]))
             if r["id"] in shared or variety.subject(r["title"]) == variety.subject(title):
                 same.add(r["number"])
         latest = dict(list(scripts.items())[:variety.WINDOW])
@@ -231,7 +231,7 @@ class ScriptService:
         for r in rows:
             total = said.setdefault(r["id"], [r["duration_s"], 0.0])
             total[0] -= r["pause_after_s"]
-            total[1] += spoken_units(r["spoken_text"])
+            total[1] += spoken_units(without_directions(r["spoken_text"]))
         paces = [seconds / units for seconds, units in said.values() if units]
         return statistics.median(paces) if len(paces) >= PACE_MIN_SAMPLES else None
 

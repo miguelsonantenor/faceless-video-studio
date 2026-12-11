@@ -92,3 +92,15 @@ def test_a_direction_next_to_a_word_stays_its_own_group() -> None:
     (s,) = parse_script("Look[gasps] at that.")
     assert [g["spoken"] for g in s.groups] == ["Look", "[gasps]", "at", "that."]
     assert s.caption == "Look at that."
+
+
+def test_punctuation_after_a_direction_stays_with_its_word() -> None:
+    s1, s2 = parse_script("I cannot believe it [laughs].\nSo good *wow [laughs]*, right?")
+    assert s1.caption == "I cannot believe it." and s1.spoken == "I cannot believe it. [laughs]"
+    assert s2.caption == "So good wow, right?" and s2.emphasis == [2]
+
+
+def test_a_one_line_script_ends_a_sentence_before_or_after_a_direction() -> None:
+    s = parse_script("Wow.[laughs] Next one. [excited] Last one!")
+    assert [x.caption for x in s] == ["Wow.", "Next one.", "Last one!"]
+    assert s[0].spoken == "Wow. [laughs]"

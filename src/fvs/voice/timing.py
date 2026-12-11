@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fvs.script.markup import is_direction
+from fvs.script.markup import is_direction, without_directions
 
 
 def word_times(alignment: dict[str, list[Any]]) -> list[tuple[str, float, float]]:
@@ -104,7 +104,7 @@ def caption_words(groups: list[dict[str, Any]], alignment: dict[str, list[Any]],
     words are spread over the speech in proportion to their length instead.
     """
     spoken = word_times(alignment)
-    counts = [0 if is_direction(g) else len(g["spoken"].split()) for g in groups]
+    counts = [len(without_directions(g["spoken"]).split()) for g in groups]
     out: list[dict[str, Any]] = []
     if spoken and sum(counts) == len(spoken):
         i = 0

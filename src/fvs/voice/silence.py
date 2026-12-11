@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 FRAME_S = 0.01
-QUIET_DB = -40.0  # this far below the sentence's loudest 10 ms counts as silence
+QUIET_DB = -40.0  # this far below the recording's loudest 10 ms counts as silence
 LEAD_KEEP_S = 0.02  # kept before the first word
 TAIL_KEEP_S = 0.12  # kept after the last word
 INNER_MAX_S = 0.25  # a longer pause between words or sentences is shortened to this
@@ -21,7 +21,7 @@ Cuts = list[tuple[int, int]]  # removed sample ranges [start, end) of the origin
 
 
 def tighten(pcm: Any, rate: int) -> tuple[Any, Cuts]:
-    """The sentence audio without its dead air, and the sample ranges that were cut."""
+    """The recording without its dead air, and the sample ranges that were cut."""
     import numpy as np
 
     n = int(rate * FRAME_S)
@@ -60,7 +60,7 @@ def tighten(pcm: Any, rate: int) -> tuple[Any, Cuts]:
 
 
 def moved(t: float, cuts: Cuts, rate: int) -> float:
-    """Where a time of the original sentence audio lands after the cuts."""
+    """Where a time of the original recording lands after the cuts."""
     s = t * rate
     removed = sum(min(max(s - a, 0.0), b - a) for a, b in cuts)
     return (s - removed) / rate

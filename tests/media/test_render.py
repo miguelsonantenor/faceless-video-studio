@@ -203,4 +203,5 @@ def test_cancel_removes_the_partial_file(rcore: Core) -> None:
     if rcore.jobs.get(job)["state"] == "cancelled":
         folder = rcore.projects.folder(rcore.projects.get_row(n)) / "renders"
         assert not list(folder.glob("*.fvs-tmp"))
-        assert rcore.projects.get_row(n)["state"] == "rendering"
+        # A cancelled render puts its project back to Planned, ready to start again.
+        assert rcore.projects.get_row(n)["state"] == "planned"

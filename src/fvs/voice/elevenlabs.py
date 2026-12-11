@@ -1,6 +1,6 @@
 """The ElevenLabs HTTP client (VO-1, VO-7, DS 10.2). Only the voice service uses it.
 
-- ``POST /v1/text-to-speech/{voice_id}/with-timestamps`` for one sentence at a time.
+- ``POST /v1/text-to-speech/{voice_id}/with-timestamps`` for a whole script at once.
 - ``GET /v1/user/subscription`` for the quota left and its reset time.
 - ``GET /v1/models`` for the speech models the account can use (Settings → Voices).
 - At most 2 requests at once across the whole app (DS 10.5).
@@ -185,8 +185,8 @@ def _raise_for_error(resp: httpx.Response) -> httpx.Response:
                        f"ElevenLabs rejected the API key. {message}".strip(), KEY_FIX)
     if status == "max_character_limit_exceeded":
         raise FvsError(ErrorCode.VOICE_TEXT_TOO_LONG,
-                       f"A sentence is too long for ElevenLabs. {message}".strip(),
-                       "Split the sentence into shorter lines and save the script again.")
+                       f"The script is too long for one ElevenLabs request. {message}".strip(),
+                       "Shorten the script and save it again; FVS videos stay under 30 s.")
     raise FvsError(ErrorCode.VOICE_INPUT_INVALID,
                    f"ElevenLabs refused the request (HTTP {resp.status_code}): "
                    f"{message or status or 'no reason given'}",

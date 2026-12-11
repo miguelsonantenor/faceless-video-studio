@@ -238,6 +238,18 @@ def test_a_line_said_again_about_the_same_subject_is_reported(core: Core) -> Non
     assert r["repeats"] == []
 
 
+def test_a_repeat_is_found_through_voice_directions(core: Core) -> None:
+    make_project(core, "Volcano Lightning")
+    core.scripts.save(1, voiceover="[excited] This volcano makes its own lightning.\n"
+                                   "Ash rubs against ash until the sky [laughs] cracks open.\n"
+                                   "Follow for more.")
+    make_project(core, "Volcano Lightning 2")
+    r = core.scripts.save(2, voiceover="You will not believe this mountain.\n"
+                                       "Ash rubs against ash until the sky cracks open.\n"
+                                       "Follow for more.")
+    assert r["repeats"] == [{"sentence": 2, "reason": "same_subject", "projects": [1]}]
+
+
 def test_a_clip_in_common_is_the_same_subject(core: Core) -> None:
     clip = add_clip(core)
     for title in ("Lightning", "Storm"):
