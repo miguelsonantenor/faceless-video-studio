@@ -1,7 +1,7 @@
 {
   "name": "fvs-desktop",
   "productName": "FVS",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Faceless Video Studio as a Windows app: starts the local core and shows its web app.",
   "private": true,
   "main": "main.js",
