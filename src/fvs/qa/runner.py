@@ -9,6 +9,7 @@ from typing import Any
 from fvs.analyze.detect import detect
 from fvs.analyze.probe import probe
 from fvs.analyze.sheet import make_sheet
+from fvs.compile.ass import layout_size
 from fvs.compile.compiler import Inputs
 from fvs.qa import checks as qa
 from fvs.see.listen import compare
@@ -33,7 +34,7 @@ def run_qa(*, final: Path, folder: Path, ass_name: str | None, ass_text: str | N
     last_word = max((w["end"] for s in inputs.timings["sentences"] for w in s["words"]),
                     default=0.0)
     checks = [
-        qa.check_format(info, inputs.fps, inputs.video),
+        qa.check_format(info, inputs.fps, inputs.video, inputs.size),
         qa.check_tail(info.duration_s, last_word),
         qa.check_loudness(loud.get("integrated_lufs"), spec.audio.loudness.target_lufs),
         qa.check_peak(loud.get("true_peak_dbtp"), spec.audio.loudness.true_peak_db),
@@ -50,9 +51,11 @@ def run_qa(*, final: Path, folder: Path, ass_name: str | None, ass_text: str | N
 
     step(0.8, "Checking captions")
     events = qa.caption_events(ass_text) if ass_text else []
+    layout = layout_size(inputs.size)
     boxes = qa.caption_boxes(folder, ass_name, inputs.fonts_dir, qa.sample_times(events),
-                             info.duration_s, cancelled) if ass_name and events else []
-    checks.append(qa.check_safe_zone(boxes, inputs.safe, captions_on=bool(events)))
+                             info.duration_s, cancelled, layout) if ass_name and events else []
+    checks.append(qa.check_safe_zone(boxes, inputs.safe, captions_on=bool(events),
+                                     layout=layout))
     checks.append(qa.check_still(det.black, det.frozen, timeline))
     checks.append(qa.check_glyphs("".join(e["text"] for e in events),
                                   qa.font_file(fonts_dir, inputs.font), inputs.font))

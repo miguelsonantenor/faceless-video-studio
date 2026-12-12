@@ -209,7 +209,8 @@ class RenderService:
 
     # ---- the job ---------------------------------------------------------------------
 
-    def inputs(self, proj: dict[str, Any], spec: Any, ctx: Any) -> tuple[Inputs, list[str]]:
+    def inputs(self, proj: dict[str, Any], spec: Any, ctx: Any,
+               timeline: dict[str, Any]) -> tuple[Inputs, list[str]]:
         style = self.templates.caption_styles()[spec.captions.style]
         family, font_warning = font_family(self.fonts_dir, style)
         with self.db.connect() as conn:
@@ -225,6 +226,7 @@ class RenderService:
                        safe=settings.safe_zone, hook_text=ctx.script_hook,
                        music=music, fonts_dir=fonts_rel if self.fonts_dir.is_dir() else None,
                        encoder=pick_encoder(settings.performance.device, fmt), video=fmt,
+                       size=(timeline["size"][0], timeline["size"][1]),
                        fps=(fmt.fps if fmt.fps and not settings.video.frame_rate else
                             output_fps([c.get("fps") for c in ctx.clips.values()],
                                        settings.video.frame_rate))),
@@ -239,7 +241,7 @@ class RenderService:
                            f"The Edit Spec of #{proj['number']} changed before the render "
                            "started.", "Call fvs_render again for the current spec.")
         spec, timeline, spec_hash, sctx = self.specs.check(proj, current["spec"])
-        inputs, warnings = self.inputs(proj, spec, sctx)
+        inputs, warnings = self.inputs(proj, spec, sctx, timeline)
         folder = self.projects.folder(proj)
         ass_name = f"captions/{spec_hash}.ass"
         final = folder / "renders" / f"{spec_hash}.mp4"

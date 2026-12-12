@@ -107,9 +107,20 @@ def _shared_rate(probes: list[Probe]) -> Fraction | None:
     return rate if 0 < rate <= 60 else None
 
 
-def output_args(encoder: str, fmt: VideoFormat) -> list[str]:
-    """Encoder, constant quality, profile, pixel format and colour tags for one render."""
+HD_PIXELS = 1080 * 1920
+
+
+def output_args(encoder: str, fmt: VideoFormat,
+                size: tuple[int, int] = (1080, 1920)) -> list[str]:
+    """Encoder, constant quality, profile, pixel format and colour tags for one render.
+    The HEVC NVENC ceiling grows with the picture (a 4K frame has 4 times the pixels of
+    1080x1920), so a larger video is never squeezed into a 1080p data rate."""
     args = list(ENCODER_ARGS[encoder])
+    if "-maxrate" in args:
+        scale = max(1.0, size[0] * size[1] / HD_PIXELS)
+        for flag in ("-maxrate", "-bufsize"):
+            i = args.index(flag) + 1
+            args[i] = f"{round(int(args[i].rstrip('M')) * scale)}M"
     if fmt.codec == "hevc":
         args += ["-profile:v", "main10" if fmt.ten_bit else "main", "-tag:v", "hvc1"]
     if fmt.ten_bit:

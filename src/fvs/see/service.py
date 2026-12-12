@@ -177,7 +177,7 @@ class Perception:
                 captions: bool, cancelled: Callable[[], bool] | None
                 ) -> tuple[list[Image.Image], dict[str, Any]]:
         spec, timeline, spec_hash, ctx = self.specs.check(proj, data)
-        inputs, _ = self.renders.inputs(proj, spec, ctx)
+        inputs, _ = self.renders.inputs(proj, spec, ctx, timeline)
         folder = self.projects.folder(proj)
         ass_name = None
         if captions:
@@ -301,10 +301,6 @@ class Perception:
         labels = [f"{s['index'] + 1} {fmt_time(s['out_start'])} #{s['clip']}" for s in shown]
         rows = [{"segment": s["index"] + 1, "start": s["out_start"], "end": s["out_end"],
                  "clip": s["clip"], "source": f"{s['src_in']:.2f}–{s['src_out']:.2f} s",
-                 "speed": s["speed"], "motion": s["motion"],
-                 "fit": "loop" if s["loop"] else f"hold {s['hold_s']:.1f} s"
-                 if s["hold_s"] else None,
-                 "transition": s["transition_in"]["type"],
                  "words": " ".join(s["text"].split()[:8])} for s in shown]
         sheet = grid(tiles, labels, cols=min(6, len(tiles)))
         return Seen([jpeg(sheet)], {
@@ -352,7 +348,7 @@ class Perception:
         render = self.render_row(proj)
         spec, timeline, _, ctx = self.specs.check(
             proj, self.spec_data(proj, spec_hash=render["spec_hash"]))
-        inputs, _ = self.renders.inputs(proj, spec, ctx)
+        inputs, _ = self.renders.inputs(proj, spec, ctx, timeline)
         args, v_idx, m_idx = input_args(timeline, spec, inputs, audio_only=True)
         stems: dict[str, str] = {}
         parts: list[str] = []

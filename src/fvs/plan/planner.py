@@ -9,10 +9,12 @@
    otherwise used as one shot.
 3. Give each piece a shot long enough for it, least-used first and not from the clip
    just used, so every scene is used once before any is used again. A used part of a
-   scene is not used twice. When nothing is long enough, slow a nearly long enough shot
-   (≥ 0.8×), cross a scene cut within the clip, or loop or hold, and say so in a note.
-4. Apply the template (reframe, audio, captions, hook, end, motion and transitions),
-   then the caller's changes, and validate the result like a save would.
+   scene is not used twice. When nothing is long enough, cross a scene cut within the
+   clip and say so in a note; a clip too short for its piece is reported, never slowed,
+   looped or frozen.
+4. Apply the template (audio, captions, hook, end), then the caller's changes, and
+   validate the result like a save would. Every join is a cut and every frame keeps the
+   clip's own picture.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from fvs.inspiration import Inspiration
 from fvs.projects import Projects
 from fvs.settings import SettingsService
 from fvs.spec.models import End
-from fvs.spec.resolve import FPS, MIN_SPEED, snap
+from fvs.spec.resolve import FPS, snap
 from fvs.spec.service import SpecService, merge_patch
 from fvs.spec.templates import Templates
 from fvs.voice.service import VoiceService
@@ -142,27 +144,21 @@ class Planner:
             start = shot["start"] + min(IN_OFFSET_S, (shot["end"] - shot["start"] - need) / 2)
             shot["used"] += 1
             shot["start"] = start + need  # this part of the scene is used up
-            return {"clip": shot["clip"], "in": round(start, 3), "fit": "error"}
+            return {"clip": shot["clip"], "in": round(start, 3)}
 
         longest = max(shots, key=lambda s: (s["end"] - s["start"], -s["used"]))
-        have = longest["end"] - longest["start"]
         longest["used"] += 1
         what = piece["label"]
-        if have >= MIN_SPEED * need:
-            notes.append(f"No shot is long enough for {what} ({need:.1f} s); clip "
-                         f"#{longest['clip']} is slowed to {have / need:.2f}×.")
-            return {"clip": longest["clip"], "in": round(longest["start"], 3), "fit": "slow"}
         clip = clips[longest["clip"]]
         duration = float(clip["duration_s"] or 0)
+        start = max(0.0, min(longest["start"], duration - need))
         if duration >= need:
-            start = max(0.0, min(longest["start"], duration - need))
             notes.append(f"No single scene is long enough for {what} ({need:.1f} s); the "
                          f"shot from clip #{clip['number']} crosses a scene cut.")
-            return {"clip": clip["number"], "in": round(start, 3), "fit": "error"}
-        fit = "loop" if duration >= 2.0 else "hold_last"
-        notes.append(f"Clip #{clip['number']} is {need - duration:.1f} s short for {what}; "
-                     f"it is set to {fit.replace('_', ' ')}. A longer clip would look better.")
-        return {"clip": clip["number"], "in": 0.0, "fit": fit}
+        else:
+            notes.append(f"Clip #{clip['number']} is {need - duration:.1f} s too short for "
+                         f"{what}: cue less there or add a longer clip.")
+        return {"clip": clip["number"], "in": round(start, 3)}
 
     # ---- the proposal ----------------------------------------------------------------
 
@@ -190,28 +186,13 @@ class Planner:
                          f"inspiration set {profile['set']!r}.")
         pieces = self._pieces(timings, tail, max_shot)
 
-        transition = plan["transition"]
-        fade = (transition.get("seconds", 0.3)
-                if isinstance(transition, dict) and transition.get("type") == "fade" else 0.0)
         segments, prev = [], None
-        for k, piece in enumerate(pieces):
-            this_fade = fade if k > 0 and min(piece["end"] - piece["start"],
-                                              pieces[k - 1]["end"] - pieces[k - 1]["start"]
-                                              ) > fade + 1 / FPS else 0.0
-            need = snap(piece["end"]) - snap(piece["start"]) + this_fade + 1 / FPS
+        for piece in pieces:
+            need = snap(piece["end"]) - snap(piece["start"]) + 1 / FPS
             choice = self._assign(piece, need, shots, clips, prev, notes)
-            seg = {"clip": choice["clip"], "in": choice["in"], "cue": piece["cue"],
-                   "motion": plan["motion"][k % len(plan["motion"])], "fit": choice["fit"]}
-            if this_fade:
-                seg["transition_in"] = {"type": "fade", "seconds": this_fade}
-            segments.append(seg)
+            segments.append({"clip": choice["clip"], "in": choice["in"], "cue": piece["cue"]})
             prev = choice["clip"]
 
-        reframe = dict(base.get("reframe", {}))
-        portrait = [c for c in clips.values() if (c["height"] or 0) > 1.2 * (c["width"] or 1)]
-        if len(portrait) * 2 > len(clips) and reframe.get("mode") != "center_crop":
-            reframe["mode"] = "center_crop"
-            notes.append("Most clips are vertical, so they fill the frame with a centre crop.")
         silent = not any(c["has_audio"] for c in clips.values())
         audio = merge_patch(base.get("audio", {}),
                             {"original": {"mode": "mute"}} if silent else {})
@@ -219,8 +200,8 @@ class Planner:
         duration = snap(pieces[-1]["end"])
         spec = {"schema_version": 1, "project": proj["number"], "template": tpl["ref"],
                 "output": {"max_seconds": settings.video.max_seconds},
-                "timeline": {"segments": segments}, **base, "reframe": reframe,
-                "audio": audio, "cover": {"at_seconds": snap(min(1.2, duration / 3))}}
+                "timeline": {"segments": segments}, **base, "audio": audio,
+                "cover": {"at_seconds": snap(min(1.2, duration / 3))}}
         if changes:
             spec = merge_patch(spec, changes)
         try:

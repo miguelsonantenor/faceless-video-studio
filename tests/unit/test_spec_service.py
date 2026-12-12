@@ -9,7 +9,7 @@ import pytest
 from fvs.core import Core
 from fvs.errors import ErrorCode, FvsError
 from fvs.spec.service import merge_patch
-from tests.conftest import TIMINGS, add_clip, voiced_project, word
+from tests.conftest import add_clip, voiced_project, word
 
 SPEC = {"project": 1, "template": "storytime_dark",
         "timeline": {"segments": [{"clip": 1, "in": 0, "cue": {"sentences": [1]}},
@@ -36,7 +36,7 @@ def test_save_applies_the_template_versions_and_moves_to_planned(core: Core,
     saved = core.specs.current(core.projects.get_row(1))
     assert saved["spec"]["template"] == "storytime_dark@1"
     assert saved["spec"]["captions"]["style"] == "bold_yellow"  # from the template
-    assert saved["spec"]["reframe"]["mode"] == "blur_fill"
+    assert saved["spec"]["reframe"] == {"focus_x": 0.5, "focus_y": 0.5}  # never a zoom
     spec_file = core.projects.folder(core.projects.get_row(1)) / "specs" / "v1.json"
     assert json.loads(spec_file.read_text(encoding="utf-8")) == saved["spec"]
 
@@ -148,7 +148,7 @@ def test_plan_uses_every_scene_before_reusing_and_validates(core: Core) -> None:
     segs = r["spec"]["timeline"]["segments"]
     assert segs[-1]["cue"] == {"until": "end"}
     assert [s["clip"] for s in segs] == [a, b, a]  # alternates clips
-    assert segs[0]["in"] == 0.2 and segs[0]["motion"] == "zoom_in"
+    assert segs[0]["in"] == 0.2 and set(segs[0]) == {"clip", "in", "cue"}  # a plain cut
     assert r["spec"]["template"] == "storytime_dark@1" and not r["notes"]
     core.specs.save(1, spec=r["spec"])  # a proposal saves as it is
 
@@ -173,9 +173,10 @@ def test_plan_notes_a_clip_that_is_too_short(core: Core) -> None:
     _analysed(core, n, [(0, 1.2)])
     voiced_project(core, [n])
     r = core.planner.propose(1, template="clean_light")
-    assert r["problems"] == [] and r["template"] == "clean_light@1"
-    assert any("short for" in note and "hold" in note for note in r["notes"])
-    assert "hold_last" in {s["fit"] for s in r["spec"]["timeline"]["segments"]}
+    assert r["template"] == "clean_light@1"
+    # Never slowed, looped or frozen: the shortfall is reported for the creator to fix.
+    assert any("too short for" in note and "longer clip" in note for note in r["notes"])
+    assert r["problems"] and all("Cue less" in p["fix"] for p in r["problems"])
 
 
 def test_plan_without_analysis_uses_the_whole_clip_and_says_so(core: Core) -> None:
@@ -192,11 +193,13 @@ def test_plan_needs_the_voiceover(core: Core) -> None:
     assert info.value.code == ErrorCode.WRONG_STATE
 
 
-def test_vertical_clips_get_a_centre_crop(core: Core) -> None:
-    n = add_clip(core, duration_s=20)
-    with core.db.connect() as conn:
-        conn.execute("UPDATE clips SET width = 1080, height = 1920")
-    voiced_project(core, [n])
-    r = core.planner.propose(1)
-    assert r["spec"]["reframe"]["mode"] == "center_crop"
-    assert TIMINGS["sentences"][0]["i"] == 1  # the shared fixture is untouched
+def test_built_in_templates_are_brought_up_to_date(core: Core) -> None:
+    """An install seeded with an older built-in template gets the current one: the zoom,
+    pan and fade hints of earlier versions are gone."""
+    with core.db.transaction() as conn:
+        conn.execute("UPDATE templates SET defaults_json = ? WHERE name = 'storytime_dark'",
+                     (json.dumps({"spec": {"reframe": {"mode": "blur_fill"}},
+                                  "plan": {"max_shot_seconds": 3.5, "motion": ["zoom_in"]}}),))
+    core.templates.seed()
+    tpl = core.templates.get("storytime_dark")
+    assert "reframe" not in tpl["spec"] and "motion" not in tpl["plan"]

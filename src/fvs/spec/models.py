@@ -40,16 +40,6 @@ class Cue(_M):
         return self
 
 
-class Transition(_M):
-    type: Literal["cut", "fade"] = "cut"
-    seconds: float = Field(0.3, ge=0.1, le=1.0)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_word(cls, data: Any) -> Any:
-        return {"type": data} if isinstance(data, str) else data
-
-
 class Show(_M):
     """Put one moment of the clip on screen at a chosen time, instead of giving ``in``.
 
@@ -73,14 +63,38 @@ class Show(_M):
         return self
 
 
+# FVS only cuts: the picture of every frame stays exactly as filmed (no zoom, pan, fade,
+# slow motion, freeze or loop). Specs saved before these were removed still load when
+# they only used the plain values; anything else is refused with what to change.
+_PLAIN = {"motion": "none", "fit": "error", "transition_in": "cut"}
+
+
+def _only_plain(data: Any, what: dict[str, str]) -> Any:
+    if not isinstance(data, dict):
+        return data
+    data = dict(data)
+    for key, plain in what.items():
+        value = data.pop(key, plain)
+        if isinstance(value, dict):  # transition_in was {"type": ..., "seconds": ...}
+            value = value.get("type", plain)
+        if value != plain:
+            raise ValueError(
+                f'{key} {value!r} is not available: FVS only cuts, so every frame keeps '
+                f'the clip\'s own picture (no zoom, pan, fade, slow motion, freeze or loop). '
+                f'Remove "{key}".')
+    return data
+
+
 class Segment(_M):
     clip: int | str
     in_: float = Field(0.0, alias="in", ge=0)
     show: Show | None = None
     cue: Cue
-    motion: Literal["none", "zoom_in", "zoom_out", "pan_left", "pan_right"] = "none"
-    transition_in: Transition = Field(default_factory=Transition)
-    fit: Literal["error", "slow", "hold_last", "loop"] = "error"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _plain_cut(cls, data: Any) -> Any:
+        return _only_plain(data, _PLAIN)
 
 
 class Timeline(_M):
@@ -88,10 +102,21 @@ class Timeline(_M):
 
 
 class Reframe(_M):
-    mode: Literal["center_crop", "blur_fill", "fit_bars", "manual"] = "blur_fill"
+    """Where to crop when a clip is larger than the video in one direction; the picture
+    is never scaled to fit or zoomed."""
     focus_x: float = Field(0.5, ge=0, le=1)
     focus_y: float = Field(0.5, ge=0, le=1)
-    zoom: float = Field(1.0, ge=1, le=2)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_zoom(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("zoom", 1) != 1:
+            raise ValueError("zoom is not available: FVS never enlarges the picture. "
+                             'Remove "zoom".')
+        data = _only_plain(data, {"mode": "center_crop"})
+        if isinstance(data, dict):
+            data.pop("zoom", None)
+        return data
 
 
 class OriginalAudio(_M):

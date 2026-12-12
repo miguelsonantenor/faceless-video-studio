@@ -16,32 +16,27 @@ from fvs.timeutil import now_iso
 
 BUILT_IN_TEMPLATES: dict[str, dict[str, Any]] = {
     "storytime_dark": {
-        "description": "Fast story narration: blurred fill, slow zooms, bold yellow "
-                       "word-by-word captions, original sound ducked under the voice.",
+        "description": "Fast story narration: bold yellow word-by-word captions, original "
+                       "sound ducked under the voice.",
         "spec": {
-            "reframe": {"mode": "blur_fill"},
             "audio": {"original": {"mode": "duck", "duck_db": -14}},
             "captions": {"style": "bold_yellow", "mode": "word_highlight", "max_words": 3,
                          "position": "lower_third"},
             "hook": {"seconds": 2.5},
             "end": {"tail_seconds": 0.6},
         },
-        "plan": {"max_shot_seconds": 3.5, "motion": ["zoom_in", "none", "zoom_out", "none"],
-                 "transition": "cut"},
+        "plan": {"max_shot_seconds": 3.5},
     },
     "clean_light": {
-        "description": "Calm explainer: centre crop, gentle pans, white two-word chunks, "
-                       "soft fades between shots.",
+        "description": "Calm explainer: white two-word chunks, longer shots.",
         "spec": {
-            "reframe": {"mode": "center_crop"},
             "audio": {"original": {"mode": "duck", "duck_db": -18}},
             "captions": {"style": "clean_white", "mode": "chunks", "max_words": 2,
                          "position": "center"},
             "hook": {"seconds": 2.0},
             "end": {"tail_seconds": 0.8},
         },
-        "plan": {"max_shot_seconds": 5.0, "motion": ["pan_right", "none", "pan_left", "none"],
-                 "transition": {"type": "fade", "seconds": 0.3}},
+        "plan": {"max_shot_seconds": 5.0},
     },
 }
 
@@ -50,14 +45,13 @@ BUILT_IN_TEMPLATES["perfume_review"] = {
                    "continuous shot of the bottle, a red hook banner at the top for 5 s, "
                    "no running captions, the voice over the clip's muted sound.",
     "spec": {
-        "reframe": {"mode": "center_crop"},
         "audio": {"original": {"mode": "mute"}},
         "captions": {"style": "red_banner", "mode": "off", "max_words": 3,
                      "position": "upper_third"},
         "hook": {"seconds": 5.0},
         "end": {"tail_seconds": 0.8},
     },
-    "plan": {"max_shot_seconds": 6.0, "motion": ["none"], "transition": "cut"},
+    "plan": {"max_shot_seconds": 6.0},
 }
 
 # Named caption styles (CAP-2). Fonts are bundled with the app (NFR-X1, WP4).
@@ -94,10 +88,15 @@ class Templates:
     def seed(self) -> None:
         at = now_iso()
         with self.db.transaction() as conn:
+            # Built-in templates are read-only, so each start brings them up to date (the
+            # zoom, pan and fade hints of earlier versions are gone).
             for name, t in BUILT_IN_TEMPLATES.items():
                 conn.execute(
-                    "INSERT OR IGNORE INTO templates (name, version, description, defaults_json, "
-                    "read_only, created_at) VALUES (?, 1, ?, ?, 1, ?)",
+                    "INSERT INTO templates (name, version, description, defaults_json, "
+                    "read_only, created_at) VALUES (?, 1, ?, ?, 1, ?) "
+                    "ON CONFLICT (name, version) DO UPDATE SET "
+                    "description = excluded.description, defaults_json = excluded.defaults_json "
+                    "WHERE templates.read_only = 1",
                     (name, t["description"], json.dumps({"spec": t["spec"], "plan": t["plan"]}),
                      at))
             for name, style in CAPTION_STYLES.items():

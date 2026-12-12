@@ -4,19 +4,21 @@ Stages, each a function so a new edit feature means one schema field and one sta
 change (NFR-M2):
 
 1. Resolve: done by ``fvs.spec.resolve`` before this module is called.
-2. Video per segment: seek and cut at the input, speed, the output frame rate, reframe
-   to 1080×1920, slow zoom or pan (scale and crop expressions), loop or hold, exact trim.
-3. Join: ``concat`` for cuts, ``xfade`` for fades.
+2. Video per segment: seek and cut at the input, the output frame rate, exact trim. The
+   picture keeps the clip's own size: a clip the size of the video passes untouched, a
+   larger one is only cropped, and only a smaller clip in a project of mixed sizes is
+   enlarged (Lanczos). There is no zoom, pan, fade, slow motion, freeze or loop.
+3. Join: every segment follows the last with a cut (``concat``).
 4. (P2 overlays.)
 5. Captions and hook: one ASS file, burned in last with ``subtitles``.
 6. Audio: voice; the clips' own sound per segment (mute, duck or keep); music from
    ``start_at``, looped, faded; ducking under the voice; mix; loudness in two passes
    (an audio-only pass measures, the render applies the measured values).
-7. Output: TikTok's 1080×1920 in the clips' own settings (``video_format``): their
-   exact frame rate (60000/1001 stays 59.94; else ``output_fps``), codec, bit depth and
-   colour (HEVC clips stay HEVC, HDR clips stay 10-bit HDR, else H.264 8-bit) at
-   constant, visually lossless quality; AAC 48 kHz, fast start, progress. Cuts sit on
-   the 1/30 s timeline grid.
+7. Output: the clips' own size (``timeline["size"]``: 4K stays 4K) and settings
+   (``video_format``): their exact frame rate (60000/1001 stays 59.94; else
+   ``output_fps``), codec, bit depth and colour (HEVC clips stay HEVC, HDR clips stay
+   10-bit HDR, else H.264 8-bit) at constant, visually lossless quality; AAC 48 kHz,
+   fast start, progress. Cuts sit on the 1/30 s timeline grid.
 
 Ducking uses a volume envelope built from the voiceover's sentence times (0.15 s ramps)
 rather than a compressor keyed by the voice: the times are known exactly, so the drop
@@ -38,7 +40,7 @@ from fvs.media.encoders import CPU_ENCODER, SDR_H264, VideoFormat, output_args
 from fvs.settings import SafeZoneSettings
 from fvs.spec.models import EditSpec, Reframe
 
-W, H, FPS = 1080, 1920, 30
+FPS = 30
 TIKTOK_RATES = (24, 25, 30, 50, 60)
 
 
@@ -52,8 +54,6 @@ def output_fps(clip_rates: list[float | None], setting: int = 0) -> int:
         return FPS
     return min(TIKTOK_RATES, key=lambda r: abs(r - min(max(rates), 60.0)))
 SAMPLE_RATE = 48_000
-MOTION_AMOUNT = 0.08  # slow zoom: 8 % over the segment
-PAN_SCALE = 1.1
 DUCK_RAMP_S = 0.15
 INPUT_MARGIN_S = 0.25  # read a little past the cut so the trim, not the input, ends it
 AUDIO_FMT = f("aformat", sample_rates=SAMPLE_RATE, channel_layouts="stereo")
@@ -74,6 +74,7 @@ class Inputs:
     encoder: str = CPU_ENCODER  # a key of ENCODER_ARGS
     fps: int | Fraction = FPS  # output frame rate: the clips' exact one, else output_fps
     video: VideoFormat = SDR_H264  # output codec, bit depth and colour, from video_format
+    size: tuple[int, int] = (1080, 1920)  # output width and height: the clips' own
 
 
 @dataclass
@@ -87,72 +88,47 @@ class RenderPlan:
 # ---- stage 2: video per segment ----------------------------------------------------------
 
 
-def reframe(g: Graph, label: str, r: Reframe) -> str:
-    if r.mode == "blur_fill":
-        a, b = g.chain([label], ["split"], 2, "s")
-        bg = g.one([a], [f("scale", W, H, force_original_aspect_ratio="increase"),
-                         f("crop", W, H), f("boxblur", luma_radius=24, luma_power=2)], "bg")
-        fg = g.one([b], [f("scale", W, H, force_original_aspect_ratio="decrease")], "fg")
-        return g.one([bg, fg], [f("overlay", x="(W-w)/2", y="(H-h)/2")], "rf")
-    if r.mode == "fit_bars":
-        return g.one([label], [f("scale", W, H, force_original_aspect_ratio="decrease"),
-                               f("pad", W, H, "(ow-iw)/2", "(oh-ih)/2", "black")], "rf")
-    zoom = r.zoom if r.mode == "manual" else 1.0
-    return g.one([label], [
-        f("scale", w=int(W * zoom), h=int(H * zoom), force_original_aspect_ratio="increase"),
-        f("crop", W, H, x=f"(iw-ow)*{r.focus_x:g}", y=f"(ih-oh)*{r.focus_y:g}")], "rf")
+def fit_frame(clip_size: tuple[int, int], size: tuple[int, int],
+              r: Reframe) -> list[str]:
+    """The filters that bring a clip's upright picture to the video's ``size``: none when
+    they match, a crop when the clip is larger, and only for a smaller clip (a project of
+    mixed sizes) an enlargement with Lanczos, the sharpest scaler, before the crop."""
+    (cw, ch), (w, h) = clip_size, size
+    if (cw, ch) == (w, h) or not cw or not ch:  # same size, or unknown: never scale
+        return []
+    chain = []
+    if cw < w or ch < h:
+        chain.append(f("scale", w=w, h=h, force_original_aspect_ratio="increase",
+                       flags="lanczos"))
+    chain.append(f("crop", w, h, x=f"(iw-ow)*{r.focus_x:g}", y=f"(ih-oh)*{r.focus_y:g}"))
+    return chain
 
 
-def motion_filters(motion: str, length: float) -> list[str]:
-    a, n = MOTION_AMOUNT, f"{length:.4f}"
-    if motion in ("zoom_in", "zoom_out"):
-        grow = f"t/{n}" if motion == "zoom_in" else f"(1-t/{n})"
-        return [f("scale", w=f"trunc({W}*(1+{a}*{grow})/2)*2",
-                  h=f"trunc({H}*(1+{a}*{grow})/2)*2", eval="frame"), f("crop", W, H)]
-    if motion in ("pan_left", "pan_right"):
-        move = f"t/{n}" if motion == "pan_right" else f"(1-t/{n})"
-        return [f("scale", int(W * PAN_SCALE) // 2 * 2, int(H * PAN_SCALE) // 2 * 2),
-                f("crop", W, H, x=f"(iw-ow)*{move}", y="(ih-oh)/2")]
-    return []
+def clip_size(clip: dict[str, Any]) -> tuple[int, int]:
+    """A clip's upright size in even numbers (what the decoder gives after rotation)."""
+    return int(clip.get("width") or 0) // 2 * 2, int(clip.get("height") or 0) // 2 * 2
 
 
 def _segment_video(g: Graph, idx: int, seg: dict[str, Any], spec: EditSpec,
                    inputs: Inputs) -> str:
-    length = round(seg["out_end"] - seg["video_start"], 4)
-    pre = ["setpts=PTS-STARTPTS"]
-    if seg["speed"] != 1.0:
-        pre.append(f"setpts=PTS/{seg['speed']:g}")
-    pre.append(f("fps", inputs.fps))
-    label = reframe(g, g.one([f"{idx}:v"], pre, "v"), spec.reframe)
-    post = motion_filters(seg["motion"], length)
-    if seg["loop"]:
-        frames = max(1, int((seg["src_out"] - seg["src_in"]) / seg["speed"] * inputs.fps))
-        post.append(f("loop", loop=-1, size=frames, start=0))
-    if seg["hold_s"]:
-        post.append(f("tpad", stop_mode="clone", stop_duration=seg["hold_s"]))
-    # The closing fps keeps the frame rate set after crop/trim, which xfade needs. The
-    # picture is already upright, so a phone's rotation tag must not reach the output
-    # (it would turn the video sideways in players).
-    post += [f("trim", duration=length), "setpts=PTS-STARTPTS",
-             f("format", inputs.video.pix_fmt),
-             f("setsar", 1), f("fps", inputs.fps),
+    length = round(seg["out_end"] - seg["out_start"], 4)
+    chain = ["setpts=PTS-STARTPTS", f("fps", inputs.fps),
+             *fit_frame(clip_size(inputs.clips[seg["clip"]]), inputs.size, spec.reframe),
+             # The picture is already upright, so a phone's rotation tag must not reach
+             # the output (it would turn the video sideways in players).
+             f("trim", duration=length), "setpts=PTS-STARTPTS",
+             f("format", inputs.video.pix_fmt), f("setsar", 1),
              f("sidedata", mode="delete", type="DISPLAYMATRIX")]
-    return g.one([label], post, "seg")
+    return g.one([f"{idx}:v"], chain, "seg")
 
 
 # ---- stage 3: join -----------------------------------------------------------------------
 
 
-def _join(g: Graph, labels: list[str], segments: list[dict[str, Any]]) -> str:
-    cur = labels[0]
-    for label, seg in zip(labels[1:], segments[1:], strict=True):
-        t = seg["transition_in"]
-        if t["type"] == "fade":
-            cur = g.one([cur, label], [f("xfade", transition="fade", duration=t["seconds"],
-                                         offset=seg["video_start"])], "j")
-        else:
-            cur = g.one([cur, label], [f("concat", n=2, v=1, a=0)], "j")
-    return cur
+def _join(g: Graph, labels: list[str]) -> str:
+    if len(labels) == 1:
+        return labels[0]
+    return g.one(labels, [f("concat", n=len(labels), v=1, a=0)], "j")
 
 
 # ---- stage 6: audio ----------------------------------------------------------------------
@@ -193,12 +169,9 @@ def audio_stems(g: Graph, spec: EditSpec, timeline: dict[str, Any], inputs: Inpu
         parts = []
         for idx, seg in enumerate(timeline["segments"]):
             length = round(seg["out_end"] - seg["out_start"], 4)
-            if inputs.clips[seg["clip"]]["has_audio"] and not seg["loop"]:
-                chain = ["asetpts=PTS-STARTPTS"]
-                if seg["speed"] != 1.0:
-                    chain.append(f("atempo", seg["speed"]))
-                chain += [AUDIO_FMT, "apad", f("atrim", duration=length),
-                          "asetpts=PTS-STARTPTS"]
+            if inputs.clips[seg["clip"]]["has_audio"]:
+                chain = ["asetpts=PTS-STARTPTS", AUDIO_FMT, "apad",
+                         f("atrim", duration=length), "asetpts=PTS-STARTPTS"]
                 parts.append(g.one([f"{idx}:a"], chain, "oa"))
             else:
                 parts.append(g.one([], [f("aevalsrc", "0", d=length, s=SAMPLE_RATE),
@@ -300,7 +273,7 @@ def caption_ass(spec: EditSpec, inputs: Inputs, total: float) -> str | None:
         return None
     return build_ass(timings=inputs.timings, captions=spec.captions, style=inputs.style,
                      font=inputs.font, hook_text=hook, hook_seconds=spec.hook.seconds,
-                     end_s=total, safe=inputs.safe)
+                     end_s=total, safe=inputs.safe, size=inputs.size)
 
 
 def compile_render(spec: EditSpec, timeline: dict[str, Any], inputs: Inputs, *,
@@ -320,9 +293,8 @@ def compile_render(spec: EditSpec, timeline: dict[str, Any], inputs: Inputs, *,
     # Pass 2: the render.
     g = Graph()
     in_args, v_idx, m_idx = input_args(timeline, spec, inputs, audio_only=False)
-    segs = [_segment_video(g, i, s, spec, inputs)
-            for i, s in enumerate(timeline["segments"])]
-    video = _join(g, segs, timeline["segments"])
+    video = _join(g, [_segment_video(g, i, s, spec, inputs)
+                      for i, s in enumerate(timeline["segments"])])
     if ass_text is not None:
         sub = f"subtitles=filename={ass_name}"
         if inputs.fonts_dir:
@@ -333,7 +305,7 @@ def compile_render(spec: EditSpec, timeline: dict[str, Any], inputs: Inputs, *,
     g.chain([mixed], [loudnorm(spec, measured), AUDIO_FMT, peak_limiter(spec)], ["aout"])
     args = ["-y", "-hide_banner", "-nostats", "-progress", "pipe:1", *in_args,
             "-filter_complex", g.render(), "-map", "[vout]", "-map", "[aout]",
-            *output_args(inputs.encoder, inputs.video), "-r", str(inputs.fps),
+            *output_args(inputs.encoder, inputs.video, inputs.size), "-r", str(inputs.fps),
             "-c:a", "aac", "-b:a", "192k",
             "-ar", str(SAMPLE_RATE), "-ac", "2", "-movflags", "+faststart",
             "-t", f"{total:.4f}", out_name]

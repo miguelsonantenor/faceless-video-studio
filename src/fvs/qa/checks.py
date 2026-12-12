@@ -16,7 +16,7 @@ from typing import Any, Literal
 import numpy as np
 
 from fvs.analyze.probe import Probe
-from fvs.compile.compiler import FPS, H, W
+from fvs.compile.compiler import FPS
 from fvs.media.encoders import SDR_H264, VideoFormat
 from fvs.media.tools import run_tool
 from fvs.see.stills import segment_at
@@ -58,16 +58,19 @@ def _secs(ts: str) -> float:
 # ---- 1. format --------------------------------------------------------------------------
 
 
-def check_format(info: Probe, fps: float = FPS, video: VideoFormat = SDR_H264) -> Check:
-    """The render is 1080×1920 at ``fps`` in the format chosen from the clips."""
+def check_format(info: Probe, fps: float = FPS, video: VideoFormat = SDR_H264,
+                 size: tuple[int, int] = (1080, 1920)) -> Check:
+    """The render has the clips' own size, frame rate and format (codec, bit depth and
+    colour): nothing was scaled down or converted on the way."""
+    w, h = size
     got = (f"{info.video_codec} {info.width}×{info.height} {info.fps:g} fps {info.pix_fmt}, "
            f"{info.audio_codec} {info.sample_rate} Hz")
-    ok = (info.video_codec == video.codec and (info.width, info.height) == (W, H)
+    ok = (info.video_codec == video.codec and (info.width, info.height) == (w, h)
           and abs(info.fps - fps) < 0.01 and info.pix_fmt == video.pix_fmt
           and (not video.transfer or info.color_transfer == video.transfer)
           and info.audio_codec == "aac" and info.sample_rate == 48_000)
     return Check("format", "Format", "pass" if ok else "fail", got,
-                 f"{video.codec} 1080×1920 {fps} fps {video.pix_fmt}"
+                 f"{video.codec} {w}×{h} {fps} fps {video.pix_fmt}"
                  + (f" {video.transfer}" if video.transfer else "") + ", aac 48000 Hz",
                  None if ok else "Render again; if it repeats, run `fvs doctor` to check "
                                  "the FFmpeg build.")
@@ -147,9 +150,12 @@ def sample_times(events: list[dict[str, Any]]) -> list[float]:
 
 
 def caption_boxes(folder: Path, ass_name: str, fonts_dir: str | None, times: list[float],
-                  duration_s: float, cancelled: Callable[[], bool] | None = None
+                  duration_s: float, cancelled: Callable[[], bool] | None = None,
+                  layout: tuple[int, int] = (1080, 1920)
                   ) -> list[tuple[float, tuple[int, int, int, int] | None]]:
-    """The box around the caption layer's visible pixels at each time, in 1080×1920."""
+    """The box around the caption layer's visible pixels at each time, in the caption
+    layout frame (``layout_size``: 1080×1920 for any vertical video)."""
+    W, H = layout
     if not times:
         return []
     frames = sorted({min(int(round(t * FPS)), int(duration_s * FPS) - 1) for t in times})
@@ -180,9 +186,11 @@ def caption_boxes(folder: Path, ass_name: str, fonts_dir: str | None, times: lis
 
 
 def check_safe_zone(boxes: list[tuple[float, tuple[int, int, int, int] | None]],
-                    safe: SafeZoneSettings, *, captions_on: bool) -> Check:
+                    safe: SafeZoneSettings, *, captions_on: bool,
+                    layout: tuple[int, int] = (1080, 1920)) -> Check:
+    W, H = layout
     limit = (f"inside x {safe.left}–{W - safe.right}, y {safe.top}–{H - safe.bottom} "
-             "(1080×1920)")
+             f"({W}×{H})")
     if not captions_on:
         return Check("safe_zone", "Captions in the safe zone", "pass", "no captions", limit)
     tol = SCALE
@@ -219,12 +227,9 @@ def check_still(black: list[dict[str, float]], frozen: list[dict[str, float]],
     if kind == "black":
         fix = (f"timeline.segments[{i}] (clip #{seg['clip']}) is dark here: move its "
                "\"in\" or use another clip.")
-    elif seg["hold_s"]:
-        fix = (f"timeline.segments[{i}] holds its last frame for {seg['hold_s']:.1f} s: "
-               "set fit \"loop\" or \"speed\", or use a longer clip.")
     else:
-        fix = (f"timeline.segments[{i}] (clip #{seg['clip']}) does not move here: set its "
-               "motion to \"zoom_in\" or pick another part of the clip.")
+        fix = (f"timeline.segments[{i}] (clip #{seg['clip']}) does not move here: pick "
+               "another part of the clip or another clip.")
     measured = "; ".join([f"black {b['start']:.1f}–{b['end']:.1f} s" for b in long_black]
                          + [f"frozen {f['start']:.1f}–{f['end']:.1f} s" for f in long_frozen])
     return Check("black_frozen", "Black or frozen", "fail", measured, limit, fix)

@@ -161,13 +161,13 @@ The Edit Spec is the contract between Claude and the engine: Claude can set anyt
   "output": { "max_seconds": 60 },
   "timeline": {
     "segments": [
-      { "clip": 3, "in": 2.0,  "cue": { "sentences": [1] },       "motion": "zoom_in" },
+      { "clip": 3, "in": 2.0,  "cue": { "sentences": [1] } },
       { "clip": 3, "in": 21.0, "cue": { "sentences": [2] } },
-      { "clip": 7, "in": 5.0,  "cue": { "sentences": [3, 5] },    "transition_in": { "type": "fade", "seconds": 0.3 } },
+      { "clip": 7, "in": 5.0,  "cue": { "sentences": [3, 5] } },
       { "clip": 3, "in": 31.0, "cue": { "until": "end" } }
     ]
   },
-  "reframe": { "mode": "blur_fill", "focus_x": 0.5, "focus_y": 0.5, "zoom": 1.0 },
+  "reframe": { "focus_x": 0.5, "focus_y": 0.5 },
   "audio": {
     "original": { "mode": "duck", "duck_db": -14 },
     "music": { "asset": "ambient_03", "start_at": 12.0, "gain_db": -18, "duck": true, "fade_out": 1.5 },
@@ -187,17 +187,15 @@ The Edit Spec is the contract between Claude and the engine: Claude can set anyt
 |-------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|-------|
 | `segments[].clip`, `in`                                     | Any clip of the project; start time in that clip                                                        | P1    |
 | `segments[].cue`                                            | `{"sentences":[a,b]}`, `{"words":[from,to]}`, `{"seconds":d}`, `{"until":"end"}`                        | P1    |
-| `segments[].motion`                                         | `none`, `zoom_in`, `zoom_out`, `pan_left`, `pan_right`                                                  | P1    |
-| `segments[].transition_in`                                  | `cut`, or `{"type":"fade","seconds":s}`; named crossfade styles in P3                                   | P1    |
-| `segments[].fit`                                            | `error` (default), `slow` (≥ 0.8×), `hold_last`, `loop` when the clip is too short                      | P1    |
-| `reframe`                                                   | `mode`: `center_crop`, `blur_fill`, `fit_bars`, `manual`; `focus_x`, `focus_y` (0–1); `zoom` (1–2)      | P1    |
+| `segments[].motion`, `transition_in`, `fit`               | Withdrawn 2026-12-11: only `none`, `cut` and `error` are accepted (kept so older specs load); FVS only cuts | — |
+| `reframe`                                                   | `focus_x`, `focus_y` (0–1): where a crop sits when a smaller clip of a mixed-size project is enlarged; no modes and no zoom (withdrawn 2026-12-11) | P1 |
 | `audio.original.mode`                                       | `mute`, `duck`, `keep`                                                                                  | P1    |
 | `audio.music`                                               | `asset`, `start_at`, `gain_db`, `duck`, `fade_in`, `fade_out` (loops when short)                        | P1    |
 | `captions`                                                  | `style`, `mode` (`word_highlight`, `chunks`, `line`, `off`), `max_words` (1–3), `position`, `overrides` | P1    |
 | `hook`, `cover.at_seconds`, `end.tail_seconds` (0.3–1.0)    | As in the example                                                                                       | P1    |
 | `overlays[]`                                                | `type` `text` or `image`, `text` or `asset`, `style`, `position`, `from` and `to` as cues               | P2    |
 | `cover.text`, `logo`                                        | Cover text; logo asset, position, opacity                                                               | P2    |
-| `segments[].zoom_to`, `freeze`, `speed`, `original_gain_db` | Zoom to a point, freeze frame, speed, original sound at full level                                      | P3    |
+| `segments[].original_gain_db`                               | Original sound at full level                                                                            | P3    |
 | `cleanup[]`, `sfx[]`, `end.loop_to_start`                   | Blur regions; sound effects at cues; seamless loop                                                      | P3    |
 
 ### 5.3 Cue resolution and validation
@@ -208,7 +206,7 @@ The voiceover's sentence timings define the output timeline: the video lasts fro
 
 2.  A `sentences` cue covers the slots from sentence a to sentence b. A `words` cue runs from the first word's start to the start of the word after the last one. A `seconds` cue runs for that long from the end of the previous segment. `until: end` runs to the end of the timeline.
 
-3.  Segments must follow each other with no gap or overlap and cover the whole timeline. A fade overlaps the two segments by its length.
+3.  Segments must follow each other with no gap or overlap and cover the whole timeline; every join is a cut. A segment must end inside its clip (never slowed, frozen or looped).
 
 4.  Each segment's source end is `in + length × speed`. If that passes the clip's end, the segment's `fit` decides; with `error`, the validator names the shortfall and the options (EDT-5).
 
@@ -240,9 +238,9 @@ Scripts use one sentence per line. Markup: `[pause 0.8]` adds 0.1–3 s of silen
 
 1.  **Resolve**: load the spec and run cue resolution (5.3).
 
-2.  **Video per segment**: trim and reset timestamps (`trim`, `setpts`); speed; reframe (`crop` and `scale`, or `split` → `boxblur` background + `overlay` foreground); slow zoom or pan (scale and crop expressions, which move more smoothly than `zoompan`); freeze (`tpad`); normalise frame rate and pixel format.
+2.  **Video per segment**: trim and reset timestamps (`trim`, `setpts`); the output frame rate; the clip's own picture kept: no filter when the clip has the video's size, a `crop` when it is larger, and only for a smaller clip of a mixed-size project `scale` with Lanczos before the crop. No zoom, pan, fade, speed change or freeze; pixel format kept.
 
-3.  **Join**: `concat` for cuts, `xfade` with computed offsets for fades.
+3.  **Join**: `concat`; every join is a cut.
 
 4.  **Cleanup and overlays**: blurred regions, logo and image overlays with timed `enable` windows.
 
@@ -250,7 +248,7 @@ Scripts use one sentence per line. Markup: `[pause 0.8]` adds 0.1–3 s of silen
 
 6.  **Audio**: voice track; original sound per segment; music from `start_at`, looped, trimmed and faded; ducking with `sidechaincompress` keyed by the voice; `amix`; `loudnorm` in two passes (measure the mixed audio, then apply).
 
-7.  **Output**: 1080×1920 in the clips' own frame rate, codec, bit depth and colour, at constant, visually lossless quality (CQ/CRF 17-18, no bitrate target), AAC 48 kHz, `+faststart`, with `-progress pipe:1` for live progress.
+7.  **Output**: the clips' own size (the largest when they differ; 4K stays 4K), frame rate, codec, bit depth and colour, at constant, visually lossless quality (CQ/CRF 17-18, no bitrate target; the HEVC NVENC ceiling grows with the pixel count), AAC 48 kHz, `+faststart`, with `-progress pipe:1` for live progress.
 
 For still frames (`fvs_frames` with source `spec`), the same graph runs video-only at 288×512, inside the 512 px image limit of MCP-4, and outputs one frame per requested time. The graph is built with a small typed builder so labels and escaping are always right, and each stage is a module (NFR-M2).
 
@@ -583,7 +581,7 @@ Fault-injection tests (killing a render, closing the MCP client mid-batch, a bad
 | --- | --- | --- |
 | P1 Core pipeline and agent tools | Projects from clips, analysis, Claude's eyes and ears, script markup, sentence voice, narration-timed edit, captions, audio mix, one render, QA, review, export, batch resume | AC-1 to AC-15 pass |
 | P2 Templates and polish | Template editing, style guide, music library, text and image overlays, logo, cover text, in-chat player, creator edits, version compare, AI-label reminder | A template change re-plans only unexported projects, with a correct diff (UC-5) |
-| P3 Advanced editing | Zoom to a point, freeze frame, speed, crossfade styles, region blur, silence detection, original-sound moments, sound effects, two-voice scripts, seamless loop | Agent evaluation passes again with the new edit options |
+| P3 Advanced editing | Region blur, silence detection, original-sound moments, sound effects, two-voice scripts (zoom to a point, freeze frame, speed and crossfades are withdrawn: FVS only cuts) | Agent evaluation passes again with the new edit options |
 | P4 Quality and speed | Hardware encoding with software fallback, pronunciation dictionaries | Render time with hardware encoding is 20 s or less (NFR-P1) |
 | P5 Extras, as needed | Subject tracking, progress bar, end card, TikTok draft upload, folder watching, template editor | (none) |
 

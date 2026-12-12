@@ -61,6 +61,13 @@ def _uhd(out: Path) -> None:
         "-af", "volume=0.1", *ENC, *AAC, str(out))
 
 
+def _uhd_portrait(out: Path) -> None:
+    """A vertical 4K phone clip: the video made from it must stay 4K."""
+    _ff("-f", "lavfi", "-i", "testsrc2=s=2160x3840:r=30:d=8",
+        "-f", "lavfi", "-i", "sine=f=500:d=8:sample_rate=48000",
+        "-af", "volume=0.1", *ENC, *AAC, str(out))
+
+
 def _phone_vfr(out: Path, work: Path) -> None:
     """Variable frame rate (frames dropped mid-clip) and a 90° display rotation."""
     tmp = work / "vfr_tmp.mp4"
@@ -103,6 +110,7 @@ CLIPS = {
     "portrait.mp4": _portrait,
     "nosound_8s.mp4": _nosound_8s,
     "uhd_4k.mp4": _uhd,
+    "uhd_portrait.mp4": _uhd_portrait,
     "phone_vfr.mov": _phone_vfr,
     "long_3min.mp4": _long_3min,
     "speech.mp4": _speech,

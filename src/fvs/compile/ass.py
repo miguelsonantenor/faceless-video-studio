@@ -11,6 +11,10 @@ Built from the voiceover's caption word timings. Modes:
 Emphasised words (``*word*``) use the emphasis colour; ``overrides`` replace the text of
 a caption word without touching the voice (CAP-6). Margins come from the safe zone so
 text stays inside it (CAP-3); libass wraps long lines.
+
+Sizes are written for a layout frame 1920 high (``layout_size``: 1080×1920 for every
+vertical video, wider for a wider one); libass draws them at the video's real size, with
+borders scaled too, so a 4K video gets the same layout, drawn sharp at 4K.
 """
 
 from __future__ import annotations
@@ -20,6 +24,14 @@ from typing import Any
 from fvs.settings import SafeZoneSettings
 
 CHUNK_LINGER_S = 0.4  # how long the last chunk of a sentence stays after its last word
+LAYOUT_H = 1920  # the caption layout's height, whatever the video's size
+
+
+def layout_size(size: tuple[int, int]) -> tuple[int, int]:
+    """The frame captions are laid out in: 1920 high, the video's shape (1080×1920 for
+    any vertical 9:16 video, 4K included); safe-zone margins are pixels of this frame."""
+    w, h = size
+    return round(LAYOUT_H * w / h), LAYOUT_H
 
 
 def colour(hex_rgb: str, alpha: int = 0) -> str:
@@ -52,7 +64,7 @@ def _chunks(words: list[dict[str, Any]], max_words: int) -> list[list[dict[str, 
 
 def build_ass(*, timings: dict[str, Any], captions: Any, style: dict[str, Any], font: str,
               hook_text: str | None, hook_seconds: float, end_s: float,
-              safe: SafeZoneSettings) -> str:
+              safe: SafeZoneSettings, size: tuple[int, int] = (1080, 1920)) -> str:
     words = [{**w, "sentence": s["i"]} for s in timings["sentences"] for w in s["words"]]
     for o in captions.overrides:
         if o.word <= len(words):
@@ -79,7 +91,8 @@ def build_ass(*, timings: dict[str, Any], captions: Any, style: dict[str, Any], 
                        "upper_third": (8, safe.top + 260)}[captions.position]
     bold = -1 if style.get("weight", 400) >= 600 else 0
     lines = [
-        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920",
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {layout_size(size)[0]}",
+        f"PlayResY: {LAYOUT_H}",
         "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "

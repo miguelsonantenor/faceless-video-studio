@@ -45,11 +45,11 @@ EDT-1,"Propose a full Edit Spec from a template, the clip analysis and the sente
 EDT-2,"Build segments from any of the project's clips; each segment's length is set by a cue: sentences, a word range, a number of seconds, or until the end",Must,P1
 EDT-3,"Validate a spec against its schema and rules, return every error with its path and a fix, and in a dry run return the resolved timeline",Must,P1
 EDT-4,"Accept a full spec or a patch, and version each save by content hash",Must,P1
-EDT-5,"When a clip is too short for its cue, report it and offer: slow down (no slower than 0.8×), hold the last frame, loop, or use another clip",Must,P1
-EDT-6,"Reframe to 9:16 by center crop, blurred-background fill, fit with bars or manual; with focus x, focus y and zoom",Must,P1
-EDT-7,Add slow zoom or pan per segment,Should,P1
-EDT-8,Transitions: cut and fade in P1; named crossfade styles later,Should,P1
-EDT-9,"Zoom to a point, freeze frame, and speed change per segment",Should,P3
+EDT-5,"When a clip is too short for its cue, report it and offer: an earlier in, a shorter cue, or another clip (never slowed, frozen or looped)",Must,P1
+EDT-6,"Keep every clip's own picture: the video has the clips' own size, a clip of that size is never resized, and only a smaller clip in a project of mixed sizes is enlarged (Lanczos, with a warning); focus x and y set where a crop sits. No zoom",Must,P1
+EDT-7,"Withdrawn (2026-12-11): no zoom or pan, so the picture stays as filmed",—,—
+EDT-8,Every join is a cut (fades withdrawn 2026-12-11),Must,P1
+EDT-9,"Withdrawn (2026-12-11): no zoom, freeze frame or speed change",—,—
 EDT-10,Blur a region of the source (for example burned-in subtitles the creator may remove),Could,P3
 EDT-11,"A spec stores its template name and version plus its own changes; changing a template re-plans only projects not yet exported, and a dry run shows the differences",Should,P2
 EDT-12,"Seamless loop: the end leads back into the start, with no tail",Could,P3
@@ -74,7 +74,7 @@ OVL-4,Cover text,Should,P2
 OVL-5,"Image overlays from the project's own assets, such as a screenshot card",Should,P2
 OVL-6,Progress bar and end card,Could,P5
 RND-1,Turn an Edit Spec into FFmpeg commands inside the engine; never accept FFmpeg arguments from Claude,Must,P1
-RND-2,"Make one render per spec version: 1080×1920 in the clips' own frame rate, codec, bit depth and colour (H.264 or HEVC; HDR clips stay 10-bit HDR), at constant, visually lossless quality, AAC 48 kHz, fast-start. The reviewed render is the file that is exported",Must,P1
+RND-2,"Make one render per spec version at the clips' own size (4K stays 4K), frame rate, codec, bit depth and colour (H.264 or HEVC; HDR clips stay 10-bit HDR), at constant, visually lossless quality, AAC 48 kHz, fast-start. The reviewed render is the file that is exported",Must,P1
 RND-3,"Run renders as background jobs with live progress, and let them be cancelled",Must,P1
 RND-4,"Log the exact command, the end of FFmpeg's error output and the time taken",Must,P1
 RND-5,Reuse an existing render when the spec hash and inputs are the same,Should,P1

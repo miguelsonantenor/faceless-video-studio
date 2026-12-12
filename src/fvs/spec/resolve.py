@@ -8,13 +8,16 @@ The voiceover's sentence timings define the output timeline:
    the start of word t+1 (a word that begins a sentence starts at its slot start, so
    word and sentence cues line up); ``seconds d`` runs d seconds from the previous
    segment's end; ``until "end"`` runs to the end of the timeline.
-3. Segments follow each other with no gap or overlap and cover the whole timeline. A
-   fade of s seconds starts s before the segment's start, overlapping the previous one.
-4. A segment's source runs ``in`` to ``in + length × speed``. If that passes the clip's
-   end, ``fit`` decides: error, slow (≥ 0.8×), hold_last or loop. With ``show`` the
-   ``in`` is worked out so that a moment of the clip is on screen at a chosen time.
+3. Segments follow each other with no gap or overlap and cover the whole timeline;
+   every join is a cut.
+4. A segment's source runs ``in`` to ``in + length``, at the clip's own speed; it must
+   end inside the clip. With ``show`` the ``in`` is worked out so that a moment of the
+   clip is on screen at a chosen time.
 5. Every boundary is snapped to the 30 fps frame grid.
-6. Rules: hook ≤ 8 words, caption style and music asset exist, override words exist,
+6. The video has the size of its clips (``size``): a 4K clip gives a 4K video. When the
+   clips differ, it takes the largest and each smaller clip is reported, since only it
+   would be enlarged.
+7. Rules: hook ≤ 8 words, caption style and music asset exist, override words exist,
    cover inside the video, total within ``output.max_seconds``.
 
 Every problem comes back with its JSON path, what is wrong and how to fix it.
@@ -30,8 +33,16 @@ from fvs.spec.models import EditSpec
 
 FPS = 30
 HALF_FRAME = 0.5 / FPS
-MIN_SPEED = 0.8
 HOOK_MAX_WORDS = 8
+
+
+def frame_size(clips: list[dict[str, Any]]) -> tuple[int, int]:
+    """The video's width and height: the largest clip's own upright size (even numbers,
+    as 4:2:0 video needs), so nothing is scaled down; between equal sizes, vertical."""
+    sized = [(int(c.get("width") or 0) // 2 * 2, int(c.get("height") or 0) // 2 * 2)
+             for c in clips]
+    sized = [s for s in sized if s[0] and s[1]]
+    return max(sized, key=lambda s: (s[0] * s[1], s[1] > s[0])) if sized else (1080, 1920)
 
 
 def snap(t: float) -> float:
@@ -148,10 +159,9 @@ class _Resolver:
             return 0.0, None
         return round(moment - lead, 3), lead
 
-    def _fit(self, k: int, start: float, fit: str, number: int, length: float, what: str
-             ) -> tuple[float, float, float, bool]:
-        """(src_out, speed, hold_s, loop) for a segment of ``length`` output seconds that
-        starts ``start`` seconds into its clip."""
+    def _fit(self, k: int, start: float, number: int, length: float, what: str) -> float:
+        """Where a segment of ``length`` output seconds that starts ``start`` seconds into
+        its clip ends in the clip; it has to end inside it."""
         clip = self.ctx.clips[number]
         duration = float(clip["duration_s"] or 0)
         path = f"timeline.segments[{k}]"
@@ -159,33 +169,22 @@ class _Resolver:
             self.error(f"{path}.in", f"in {start:g} s is at or past the end of clip "
                        f"#{number} ({duration:.1f} s).",
                        f"Use an in below {duration:.1f}.")
-            return start, 1.0, 0.0, False
+            return start
         have = duration - start
         if length <= have + 1e-6:
-            return round(start + length, 4), 1.0, 0.0, False
-        if fit == "slow" and have / length >= MIN_SPEED:
-            return duration, round(have / length, 4), 0.0, False
-        if fit == "hold_last":
-            return duration, 1.0, round(length - have, 4), False
-        if fit == "loop":
-            return duration, 1.0, 0.0, True
+            return round(start + length, 4)
         options = []
         if duration >= length:
             options.append(f"use an earlier in (≤ {duration - length:.1f})")
-        if have / length >= MIN_SPEED:
-            options.append('set fit "slow"')
-        options += ['set fit "hold_last" or "loop"', "cue less", "or use another clip"]
+        options += ["cue less", "or use another clip"]
         self.shortfalls += 1
         verb = "need" if what.startswith(("sentences", "words")) else "needs"
-        problem = (f"clip #{number} has {have:.1f} s left after {start:g} s but {what} "
-                   f"{verb} {length:.1f} s.")
-        if fit == "slow":
-            problem += f" Slowing to {have / length:.2f}× would be below the {MIN_SPEED}× limit."
-        self.error(path, problem, ("; ".join(options) + ".").capitalize())
-        return duration, 1.0, 0.0, False
+        self.error(path, f"clip #{number} has {have:.1f} s left after {start:g} s but {what} "
+                   f"{verb} {length:.1f} s.", ("; ".join(options) + ".").capitalize())
+        return duration
 
     def run(self) -> dict[str, Any]:
-        spec, out, cursor, prev_len = self.spec, [], 0.0, 0.0
+        spec, out, cursor = self.spec, [], 0.0
         for k, seg in enumerate(spec.timeline.segments):
             path = f"timeline.segments[{k}]"
             number = self.ctx.clip_number(seg.clip)
@@ -213,20 +212,9 @@ class _Resolver:
                            "Remove it or give it a cue with some length.")
                 cursor = max(cursor, end)
                 continue
-            fade = seg.transition_in.seconds if seg.transition_in.type == "fade" else 0.0
-            fade = snap(fade)
-            if fade and k == 0:
-                self.error(f"{path}.transition_in", "the first segment cannot fade in.",
-                           'Use "cut" for the first segment.')
-                fade = 0.0
-            elif fade and fade >= min(prev_len, end - start):
-                self.error(f"{path}.transition_in", f"a {fade:g} s fade is longer than one of "
-                           "the two segments it joins.", "Use a shorter fade or a cut.")
-                fade = 0.0
-            video_start = snap(start - fade)
-            length = round(end - video_start, 4)
-            src_in, lead = self._in(k, seg, number, video_start, end)
-            src_out, speed, hold, loop = self._fit(k, src_in, seg.fit, number, length, what)
+            length = round(end - start, 4)
+            src_in, lead = self._in(k, seg, number, start, end)
+            src_out = self._fit(k, src_in, number, length, what)
             if end - start < 0.4:
                 self.warnings.append(f"{path} lasts only {end - start:.2f} s.")
             clip = self.ctx.clips[number]
@@ -241,23 +229,34 @@ class _Resolver:
                       if a < end - HALF_FRAME and b > start + HALF_FRAME]
             out.append({
                 "index": k, "clip": number, "clip_id": self.ctx.clips[number]["id"],
-                "out_start": start, "out_end": end, "video_start": video_start,
-                "src_in": src_in, "src_out": src_out, "speed": speed, "hold_s": hold,
-                "loop": loop, "motion": seg.motion,
-                **({} if lead is None else {"moment_at": snap(video_start + lead / speed)}),
-                "transition_in": {"type": "fade" if fade else "cut", "seconds": fade},
+                "out_start": start, "out_end": end, "src_in": src_in, "src_out": src_out,
+                **({} if lead is None else {"moment_at": snap(start + lead)}),
                 "sentences": [s["i"] for s in spoken],
                 "text": " ".join(s["spoken"] for s in spoken),
             })
-            cursor, prev_len = end, end - start
+            cursor = end
         if cursor < self.end - HALF_FRAME and not self.errors:
             self.error("timeline.segments", f"the segments stop at {cursor:.2f} s but the "
                        f"voiceover needs the video to run to {self.end:.2f} s.",
                        'End the last segment with {"until": "end"}, or add segments.')
+        size = self._size(out)
         self._rules()
-        return {"duration_s": self.end, "fps": FPS,
+        return {"duration_s": self.end, "fps": FPS, "size": list(size),
                 "voiceover_id": self.ctx.timings.get("voiceover_id"),
                 "segments": out, "warnings": self.warnings}
+
+    def _size(self, segments: list[dict[str, Any]]) -> tuple[int, int]:
+        """The video's size, with a warning for each clip that would not keep its own."""
+        used = {s["clip"]: self.ctx.clips[s["clip"]] for s in segments}
+        w, h = frame_size(list(used.values()))
+        for number, clip in used.items():
+            cw, ch = int(clip.get("width") or 0) // 2 * 2, int(clip.get("height") or 0) // 2 * 2
+            if cw and ch and (cw < w or ch < h):
+                self.warnings.append(
+                    f"Clip #{number} is {cw}×{ch}, so to fill this {w}×{h} video (the size "
+                    "of its largest clip) it would be enlarged and look softer. Use clips "
+                    "of one size to keep every shot sharp.")
+        return w, h
 
     def _rules(self) -> None:
         spec, ctx = self.spec, self.ctx

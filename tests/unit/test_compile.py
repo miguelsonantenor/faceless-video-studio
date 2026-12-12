@@ -18,9 +18,9 @@ from fvs.spec.templates import CAPTION_STYLES
 from tests.conftest import TIMINGS
 
 CLIPS = {1: {"id": "c1", "duration_s": 20.0, "content_hash": "h1", "path": "/in/a.mp4",
-             "has_audio": 1},
+             "has_audio": 1, "width": 1080, "height": 1920},
          2: {"id": "c2", "duration_s": 3.0, "content_hash": "h2", "path": "/in/b.mp4",
-             "has_audio": 0}}
+             "has_audio": 0, "width": 1080, "height": 1920}}
 
 
 MUSIC = {"id": "a1", "name": "rain", "duration_s": 60.0, "path": "/assets/music/rain.mp3"}
@@ -28,20 +28,20 @@ MUSIC = {"id": "a1", "name": "rain", "duration_s": 60.0, "path": "/assets/music/
 
 def _plan(measured: dict | None = None, music: dict | None = None, encoder: str = "libx264",
           video: encoders.VideoFormat = encoders.SDR_H264, fps: object = 30,
-          **over: object):
+          clips: dict | None = None, **over: object):
+    clips = clips or CLIPS
     spec = EditSpec.model_validate({"project": 1, "timeline": {"segments": [
-        {"clip": 1, "in": 2, "cue": {"sentences": [1]}, "motion": "zoom_in"},
-        {"clip": 2, "in": 1.3, "cue": {"sentences": [2]}, "transition_in": "fade",
-         "fit": "slow"},  # 1.7 s left for 2.0 s (slot + fade): slowed to 0.85×
-        {"clip": 1, "in": 9, "cue": {"until": "end"}, "motion": "pan_left"}]}, **over})
-    timeline = resolve(spec, Context(timings=TIMINGS, clips=CLIPS,
+        {"clip": 1, "in": 2, "cue": {"sentences": [1]}},
+        {"clip": 2, "in": 0.5, "cue": {"sentences": [2]}},
+        {"clip": 1, "in": 9, "cue": {"until": "end"}}]}, **over})
+    timeline = resolve(spec, Context(timings=TIMINGS, clips=clips,
                                      caption_styles=set(CAPTION_STYLES),
                                      assets={MUSIC["name"]: MUSIC} if music else {}))
-    inputs = Inputs(clips=CLIPS, voice_path=Path("voice/v.wav"), timings=TIMINGS,
+    inputs = Inputs(clips=clips, voice_path=Path("voice/v.wav"), timings=TIMINGS,
                     style=CAPTION_STYLES["bold_yellow"], font="Montserrat",
                     safe=SafeZoneSettings(), hook_text="Volcanoes make lightning",
                     fonts_dir="../../assets/fonts", music=music, encoder=encoder,
-                    video=video, fps=fps)
+                    video=video, fps=fps, size=tuple(timeline["size"]))
     return compile_render(spec, timeline, inputs, ass_name="captions/x.ass",
                           out_name="renders/x.mp4", measured=measured)
 
@@ -118,6 +118,9 @@ def test_renders_use_uncapped_constant_quality() -> None:
     hevc = encoders.output_args("hevc_nvenc", encoders.VideoFormat("hevc"))
     assert "-cq" in hevc and hevc[hevc.index("-b:v") + 1] == "0"
     assert hevc[hevc.index("-maxrate") + 1] == "80M"
+    # A 4K video has 4 times the pixels, so it gets 4 times the room, not a 1080p squeeze.
+    uhd = encoders.output_args("hevc_nvenc", encoders.VideoFormat("hevc"), (2160, 3840))
+    assert uhd[uhd.index("-maxrate") + 1] == "320M" and uhd[uhd.index("-bufsize") + 1] == "640M"
     h264 = encoders.output_args("h264_nvenc", encoders.SDR_H264)
     assert h264[h264.index("-cq") + 1] == "18" and h264[h264.index("-b:v") + 1] == "0"
 
@@ -180,20 +183,38 @@ def test_each_clip_decoder_gets_a_few_threads_not_one_per_cpu_thread() -> None:
 def test_stages_appear_in_the_graph() -> None:
     plan = _plan()
     graph = plan.args[plan.args.index("-filter_complex") + 1]
-    assert "boxblur" in graph  # the blur-fill reframe
-    assert "*(1+0.08*t/1.5000)" in graph and "eval=frame" in graph  # slow zoom in
-    assert "x=(iw-ow)*(1-t/1.7000)" in graph  # pan left
-    assert "setpts=PTS/0.85" in graph and "atempo" not in graph  # clip 2 is silent
-    assert "xfade=transition=fade:duration=0.3:offset=1.2" in graph
-    assert graph.count("setsar=1,fps=30,sidedata=mode=delete:type=DISPLAYMATRIX[seg") == 3
-    # (a constant frame rate for xfade; no phone rotation tag in the output)
-    assert "concat=n=2:v=1:a=0" in graph
+    # Only cuts: no zoom, pan, fade, slow motion, freeze or blurred fill.
+    for gone in ("boxblur", "xfade", "setpts=PTS/", "tpad", "loop=", "zoompan", "pad="):
+        assert gone not in graph
+    # Clips the size of the video are not resized or cropped at all.
+    assert "scale=" not in graph and "crop=" not in graph
+    assert graph.count("format=yuv420p,setsar=1,sidedata=mode=delete:type=DISPLAYMATRIX") == 3
+    # (no phone rotation tag in the output)
+    assert "concat=n=3:v=1:a=0" in graph
     assert "subtitles=filename=captions/x.ass:fontsdir=../../assets/fonts" in graph
     assert graph.count("aevalsrc") == 1  # clip 2 has no sound: silence for its segment
     assert plan.args[-1] == "renders/x.mp4" and "+faststart" in plan.args
     measure = plan.measure_args[plan.measure_args.index("-filter_complex") + 1]
-    assert "print_format=json" in measure and "boxblur" not in measure
+    assert "print_format=json" in measure and "scale" not in measure
     assert plan.measure_args.count("-vn") == 3
+
+
+def test_a_4k_project_stays_4k() -> None:
+    uhd = {n: {**c, "width": 2160, "height": 3840} for n, c in CLIPS.items()}
+    plan = _plan(clips=uhd, encoder="hevc_nvenc", video=encoders.VideoFormat("hevc"))
+    graph = plan.args[plan.args.index("-filter_complex") + 1]
+    assert "scale=" not in graph and "crop=" not in graph
+    assert plan.args[plan.args.index("-maxrate") + 1] == "320M"
+
+
+def test_only_a_smaller_clip_of_a_mixed_project_is_enlarged_sharply() -> None:
+    """The video takes the largest clip's size; only the smaller one is enlarged, with
+    Lanczos, and the focus sets where the crop sits."""
+    mixed = {1: {**CLIPS[1], "width": 2160, "height": 3840}, 2: CLIPS[2]}
+    graph = _graph(clips=mixed, reframe={"focus_x": 0.2})
+    assert graph.count("scale=") == 1
+    assert ("scale=w=2160:h=3840:force_original_aspect_ratio=increase:flags=lanczos,"
+            "crop=2160:3840:x=(iw-ow)*0.2:y=(ih-oh)*0.5") in graph
 
 
 def test_second_pass_applies_the_measurement() -> None:
@@ -228,15 +249,6 @@ def _graph(**over: object) -> str:
     return plan.args[plan.args.index("-filter_complex") + 1]
 
 
-def test_every_reframe_mode() -> None:
-    crop = _graph(reframe={"mode": "center_crop"})
-    assert "boxblur" not in crop and "crop=1080:1920:x=(iw-ow)*0.5:y=(ih-oh)*0.5" in crop
-    bars = _graph(reframe={"mode": "fit_bars"})
-    assert "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black" in bars
-    manual = _graph(reframe={"mode": "manual", "focus_x": 0.2, "focus_y": 0.7, "zoom": 1.5})
-    assert "scale=w=1620:h=2880" in manual and "x=(iw-ow)*0.2:y=(ih-oh)*0.7" in manual
-
-
 def test_music_is_mixed_faded_and_ducked_under_the_voice() -> None:
     plan = _plan(music=MUSIC, audio={"music": {"asset": "rain", "start_at": 12,
                                                 "gain_db": -20, "fade_in": 1}})
@@ -265,6 +277,17 @@ def _ass(**captions: object) -> str:
 def test_ass_header_style_and_hook() -> None:
     text = _ass()
     assert "PlayResX: 1080" in text and "PlayResY: 1920" in text
+    # A 4K vertical video gets the same 1080×1920 layout drawn at 4K; a wider one is wider.
+    def play_res_y(size: tuple[int, int]) -> str:
+        return next(ln for ln in build_ass(
+            timings=TIMINGS, captions=Captions(), style=CAPTION_STYLES["bold_yellow"],
+            font="M", hook_text=None, hook_seconds=2, end_s=4.9, safe=SafeZoneSettings(),
+            size=size).splitlines() if ln.startswith("PlayResY"))
+    assert play_res_y((2160, 3840)) == "PlayResY: 1920"
+    landscape = build_ass(timings=TIMINGS, captions=Captions(),
+                          style=CAPTION_STYLES["bold_yellow"], font="M", hook_text=None,
+                          hook_seconds=2, end_s=4.9, safe=SafeZoneSettings(), size=(1920, 1080))
+    assert "PlayResX: 3413" in landscape and "PlayResY: 1920" in landscape
     assert "Style: cap,Montserrat,86,&H00FFFFFF,&H004DE1FF" in text
     assert ",2,60,120,420,1" in text  # bottom centre, safe-zone margins
     assert "Dialogue: 0,0:00:00.00,0:00:02.50,hook,,0,0,0,,VOLCANOES MAKE LIGHTNING" in text

@@ -96,14 +96,13 @@ def test_safe_zone() -> None:
 
 
 def test_black_and_frozen_name_the_segment() -> None:
-    timeline = {"segments": [
-        {"index": 0, "clip": 4, "video_start": 0, "hold_s": 0},
-        {"index": 1, "clip": 7, "video_start": 2.0, "hold_s": 1.2}]}
+    timeline = {"segments": [{"index": 0, "clip": 4, "out_start": 0},
+                             {"index": 1, "clip": 7, "out_start": 2.0}]}
     assert qa.check_still([{"start": 0, "end": 0.4}], [], timeline).status == "pass"
     black = qa.check_still([{"start": 0.2, "end": 1.0}], [], timeline)
     assert black.status == "fail" and "timeline.segments[0]" in black.fix
-    held = qa.check_still([], [{"start": 2.5, "end": 3.4}], timeline)
-    assert "segments[1]" in held.fix and "loop" in held.fix
+    still = qa.check_still([], [{"start": 2.5, "end": 3.4}], timeline)
+    assert "segments[1]" in still.fix and "zoom" not in still.fix
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="uses a Windows system font")

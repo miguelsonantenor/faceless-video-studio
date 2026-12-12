@@ -12,7 +12,7 @@ from fvs.errors import FvsError
 from fvs.see import listen as ears
 from fvs.see.images import SAFE_COLOUR, draw_safe_zone, grid
 from fvs.see.service import pick_times, zoom_part
-from fvs.see.stills import motion_time, segment_at, still_args
+from fvs.see.stills import footage_time, segment_at, still_args
 from fvs.settings import SafeZoneSettings
 from fvs.spec.models import EditSpec
 from fvs.spec.resolve import Context, resolve
@@ -23,15 +23,15 @@ from tests.unit.test_compile import CLIPS
 
 def _timeline() -> tuple[EditSpec, dict, Inputs]:
     spec = EditSpec.model_validate({"project": 1, "timeline": {"segments": [
-        {"clip": 1, "in": 2, "cue": {"sentences": [1]}, "motion": "zoom_in"},
-        {"clip": 2, "in": 1.3, "cue": {"sentences": [2]}, "transition_in": "fade",
-         "fit": "slow"},
-        {"clip": 1, "in": 9, "cue": {"until": "end"}, "motion": "pan_left"}]}})
+        {"clip": 1, "in": 2, "cue": {"sentences": [1]}},
+        {"clip": 2, "in": 0.5, "cue": {"sentences": [2]}},
+        {"clip": 1, "in": 9, "cue": {"until": "end"}}]}})
     timeline = resolve(spec, Context(timings=TIMINGS, clips=CLIPS,
                                      caption_styles=set(CAPTION_STYLES)))
     inputs = Inputs(clips=CLIPS, voice_path=Path("voice/v.wav"), timings=TIMINGS,
                     style=CAPTION_STYLES["bold_yellow"], font="Montserrat",
-                    safe=SafeZoneSettings(), hook_text=None, fonts_dir="../../assets/fonts")
+                    safe=SafeZoneSettings(), hook_text=None, fonts_dir="../../assets/fonts",
+                    size=tuple(timeline["size"]))
     return spec, timeline, inputs
 
 
@@ -57,34 +57,32 @@ def test_bad_times_explain_the_limit(args: tuple) -> None:
 # ---- spec stills ------------------------------------------------------------------------
 
 
-def test_the_segment_under_a_time_prefers_the_incoming_shot_in_a_fade() -> None:
+def test_the_segment_under_a_time() -> None:
     _, timeline, _ = _timeline()
     second = timeline["segments"][1]
-    assert second["video_start"] < second["out_start"]  # it fades in before its cue
     assert segment_at(timeline, 0.2)["index"] == 0
-    assert segment_at(timeline, second["video_start"] + 0.01)["index"] == 1
+    assert segment_at(timeline, second["out_start"] + 0.01)["index"] == 1
     assert segment_at(timeline, 4.8)["index"] == 2
 
 
-def test_motion_time_follows_loop_and_hold() -> None:
-    seg = {"src_in": 0.0, "src_out": 1.0, "speed": 1.0, "loop": False}
-    assert motion_time(seg, 0.4) == 0.4
-    assert motion_time(seg, 2.0) == pytest.approx(1 - 1 / 30)  # held on the last frame
-    assert motion_time({**seg, "loop": True}, 2.5) == pytest.approx(0.5)
+def test_footage_time_stays_inside_the_segment() -> None:
+    seg = {"src_in": 0.0, "src_out": 1.0}
+    assert footage_time(seg, 0.4) == 0.4
+    assert footage_time(seg, 2.0) == pytest.approx(1 - 1 / 30)
 
 
-def test_a_still_reads_the_matching_source_time() -> None:
+def test_a_still_reads_the_matching_source_time_at_the_videos_own_size() -> None:
     spec, timeline, inputs = _timeline()
     t = 2.5
     seg = segment_at(timeline, t)
     args = still_args(spec, timeline, inputs, t, ass_name="captions/x.ass")
-    local = t - seg["video_start"]
-    assert args[args.index("-ss") + 1] == f"{seg['src_in'] + local * seg['speed']:.4f}"
+    local = t - seg["out_start"]
+    assert args[args.index("-ss") + 1] == f"{seg['src_in'] + local:.4f}"
     assert args[args.index("-i") + 1] == CLIPS[seg["clip"]]["path"]
     graph = args[args.index("-filter_complex") + 1]
-    assert f"setpts=PTS-STARTPTS+{local:.4f}/TB" in graph  # motion sees the segment's clock
     assert f"setpts=PTS-STARTPTS+{t:.4f}/TB" in graph  # captions see the output clock
     assert "subtitles=filename=captions/x.ass:fontsdir=../../assets/fonts" in graph
+    assert "crop=" not in graph  # the clip already has the video's size
     assert "scale=288:512" in graph and args[-4:] == ["image2pipe", "-c:v", "png", "-"]
 
 

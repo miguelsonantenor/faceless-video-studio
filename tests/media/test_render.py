@@ -88,6 +88,22 @@ def test_ac2_output_format(rendered: dict) -> None:
     assert data.find(b"moov") < data.find(b"mdat")  # fast start
 
 
+def test_a_4k_vertical_clip_gives_a_4k_video_with_no_resizing(rcore: Core) -> None:
+    """The creator's rule: the video keeps the clip's own size, so 4K stays 4K."""
+    n = _ready(rcore, ["uhd_portrait.mp4"])
+    proj = rcore.projects.get_row(n)
+    timeline = rcore.specs.check(proj, rcore.specs.current(proj)["spec"])[1]
+    assert timeline["size"] == [2160, 3840] and timeline["warnings"] == []
+    result = _render(rcore, n)
+    v = next(s for s in _ffprobe(result["path"])["streams"] if s["codec_type"] == "video")
+    assert (v["width"], v["height"]) == (2160, 3840)
+    assert result["qa"]["status"] != "fail", result["qa"]
+    with rcore.db.connect() as conn:
+        graph = json.loads(conn.execute("SELECT command_log FROM renders WHERE id = ?",
+                                        (result["render_id"],)).fetchone()[0])["render"]
+    assert "scale=" not in graph and "crop=" not in graph  # nothing resized or cropped
+
+
 def test_duration_matches_the_timeline(rcore: Core, rendered: dict) -> None:
     proj = rcore.projects.get_row(rendered["n"])
     timeline = rcore.specs.check(proj, rcore.specs.current(proj)["spec"])[1]
@@ -203,5 +219,6 @@ def test_cancel_removes_the_partial_file(rcore: Core) -> None:
     if rcore.jobs.get(job)["state"] == "cancelled":
         folder = rcore.projects.folder(rcore.projects.get_row(n)) / "renders"
         assert not list(folder.glob("*.fvs-tmp"))
-        # A cancelled render puts its project back to Planned, ready to start again.
-        assert rcore.projects.get_row(n)["state"] == "planned"
+        # A cancelled render puts its project back to Planned, ready to start again (just
+        # after the job shows as cancelled: the queue releases the project next).
+        wait_for(lambda: rcore.projects.get_row(n)["state"] == "planned", timeout=10)

@@ -1,8 +1,10 @@
-"""Cue resolution, fit rules and error messages (DS 5.3, EDT-2, EDT-3, EDT-5)."""
+"""Cue resolution, plain cuts, the video size and error messages (DS 5.3, EDT-2, EDT-3,
+EDT-5)."""
 
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from fvs.errors import ErrorCode, FvsError
 from fvs.spec.models import EditSpec
@@ -64,25 +66,55 @@ def test_boundaries_snap_to_the_frame_grid() -> None:
     assert edge == 1.0 and abs(edge * 30 - round(edge * 30)) < 1e-6
 
 
-def test_a_fade_starts_before_the_segment_and_needs_more_source() -> None:
-    t = resolve(spec(seg({"sentences": [1]}),
-                     seg({"until": "end"}, at=10, transition_in={"type": "fade",
-                                                                  "seconds": 0.3})), ctx())
-    b = t["segments"][1]
-    assert (b["video_start"], b["out_start"], b["src_in"], b["src_out"]) == (1.2, 1.5, 10, 13.7)
-    assert b["transition_in"] == {"type": "fade", "seconds": 0.3}
+def test_specs_saved_with_plain_values_still_load() -> None:
+    s = spec(seg({"sentences": [1]}, motion="none", fit="error",
+                 transition_in={"type": "cut", "seconds": 0.3}),
+             seg({"until": "end"}, at=5, transition_in="cut"),
+             reframe={"mode": "center_crop", "focus_x": 0.5, "zoom": 1})
+    t = resolve(s, ctx())
+    assert len(t["segments"]) == 2 and "speed" not in t["segments"][0]
 
 
-@pytest.mark.parametrize(("fit", "expect"), [
-    ("slow", {"speed": 0.8824, "src_out": 3.0, "hold_s": 0.0, "loop": False}),
-    ("hold_last", {"speed": 1.0, "src_out": 3.0, "hold_s": 0.4, "loop": False}),
-    ("loop", {"speed": 1.0, "src_out": 3.0, "hold_s": 0.0, "loop": True}),
-])
-def test_fit_rules_when_the_clip_is_short(fit: str, expect: dict) -> None:
-    t = resolve(spec(seg({"sentences": [1]}), seg({"sentences": [2, 3]}, clip=2, fit=fit)),
-                ctx())
-    got = t["segments"][1]
-    assert {k: got[k] for k in expect} == expect
+@pytest.mark.parametrize("bad", [
+    {"motion": "zoom_in"}, {"motion": "pan_left"}, {"fit": "slow"}, {"fit": "hold_last"},
+    {"fit": "loop"}, {"transition_in": "fade"}, {"transition_in": {"type": "fade"}}])
+def test_zoom_pan_fade_and_speed_tricks_are_refused(bad: dict) -> None:
+    """FVS only cuts: every frame keeps the clip's own picture."""
+    with pytest.raises(ValidationError, match="FVS only cuts"):
+        spec(seg({"until": "end"}, **bad))
+
+
+@pytest.mark.parametrize("reframe", [{"zoom": 1.5}, {"mode": "blur_fill"},
+                                     {"mode": "fit_bars"}, {"mode": "manual", "zoom": 1.2}])
+def test_zoom_and_resizing_reframes_are_refused(reframe: dict) -> None:
+    with pytest.raises(ValidationError, match="not available"):
+        spec(seg({"until": "end"}), reframe=reframe)
+
+
+def test_a_clip_too_short_for_its_cue_is_an_error_never_slowed_or_frozen() -> None:
+    err = errors_of(spec(seg({"sentences": [1]}), seg({"sentences": [2, 3]}, clip=2)))
+    (d,) = err.details
+    assert d["problem"] == "clip #2 has 3.0 s left after 0 s but sentences 2–3 need 3.4 s."
+    assert d["fix"] == "Cue less; or use another clip."
+
+
+def _sized(*sizes: tuple[int, int]) -> dict:
+    return {n + 1: {"id": f"c{n + 1}", "duration_s": 20.0, "content_hash": f"h{n}",
+                    "width": w, "height": h} for n, (w, h) in enumerate(sizes)}
+
+
+def test_the_video_has_its_clips_own_size() -> None:
+    two = spec(seg({"sentences": [1]}), seg({"until": "end"}, clip=2))
+    assert resolve(two, ctx(clips=_sized((1080, 1920), (1080, 1920))))["size"] == [1080, 1920]
+    uhd = resolve(two, ctx(clips=_sized((2160, 3840), (2160, 3840))))
+    assert uhd["size"] == [2160, 3840] and uhd["warnings"] == []
+    # Mixed: the largest wins, and the smaller clip is named because it would be enlarged.
+    mixed = resolve(two, ctx(clips=_sized((2160, 3840), (1080, 1920))))
+    assert mixed["size"] == [2160, 3840]
+    assert any("Clip #2 is 1080×1920" in w and "enlarged" in w for w in mixed["warnings"])
+    # Equal pixel counts: vertical, as TikTok shows it.
+    tie = resolve(two, ctx(clips=_sized((1920, 1080), (1080, 1920))))
+    assert tie["size"] == [1080, 1920]
 
 
 def test_shortfall_names_the_numbers_and_the_options() -> None:
@@ -91,14 +123,7 @@ def test_shortfall_names_the_numbers_and_the_options() -> None:
     (d,) = err.details
     assert d["path"] == "timeline.segments[1]"
     assert d["problem"] == "clip #1 has 2.5 s left after 17.5 s but sentences 2–3 need 3.4 s."
-    assert d["fix"].startswith("Use an earlier in (≤ 16.6)")
-    assert 'set fit "hold_last" or "loop"' in d["fix"]
-
-
-def test_too_slow_is_refused_even_with_fit_slow() -> None:
-    err = errors_of(spec(seg({"sentences": [1]}), seg({"sentences": [2, 3]}, clip=2, at=1,
-                                                       fit="slow")))
-    assert "below the 0.8× limit" in err.details[0]["problem"]
+    assert d["fix"] == "Use an earlier in (≤ 16.6); cue less; or use another clip."
 
 
 @pytest.mark.parametrize(("segments", "path", "needle"), [
@@ -111,8 +136,6 @@ def test_too_slow_is_refused_even_with_fit_slow() -> None:
     ([seg({"seconds": 9})], "timeline.segments[0].cue", "past the end of the video"),
     ([seg({"until": "end"}, clip=7)], "timeline.segments[0].clip", "#1, #2"),
     ([seg({"until": "end"}, at=25)], "timeline.segments[0].in", "past the end of clip #1"),
-    ([seg({"until": "end"}, transition_in="fade")], "timeline.segments[0].transition_in",
-     "cannot fade in"),
 ])
 def test_timeline_errors(segments: list[dict], path: str, needle: str) -> None:
     err = errors_of(spec(*segments))

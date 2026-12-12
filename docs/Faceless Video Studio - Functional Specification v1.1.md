@@ -29,7 +29,7 @@ Out of scope for v1: posting to TikTok automatically, cloud hosting, several use
 | Template | Saved Edit Spec defaults (caption style, music, reframe, pacing) |
 | Storyboard | One image plus a table showing each segment, its time range and the sentence spoken over it |
 | Claude check | The state where Claude reviews a finished render before the creator sees it |
-| Render | The single 1080×1920 file made from one Edit Spec version; the approved render is the file exported |
+| Render | The single file made from one Edit Spec version, at its clips' own size; the approved render is the file exported |
 | QA report | The automatic checks run on every render |
 | Activity feed | A plain-language log of each action Claude takes, shown live in the web app |
 | MCP | Model Context Protocol, the standard Claude uses to call tools |
@@ -92,7 +92,7 @@ Two rules guide the design:
 - **C-1** Everything runs locally. The only network calls are to ElevenLabs (and later, optionally, TikTok).
 - **C-2** Claude Desktop handles tool results of about 1 MB at most, and long tool calls are reported to time out near 45 s. Every tool must return within 20 s; longer work runs as a background job.
 - **C-3** The input folder is read-only to FVS.
-- **C-4** Output must meet TikTok specs: 9:16, 1080×1920, H.264 and AAC.
+- **C-4** Output must meet TikTok specs: 9:16 at the clips' own size (1080×1920 or 4K), H.264 or HEVC and AAC.
 - **C-5** Claude cannot hear audio; it reads text and sees images. Sound reaches Claude only as transcripts, numbers and charts.
 - **C-6** Claude Desktop reads MCP resources only when the creator attaches them by hand, and does not support MCP elicitation (tool-initiated questions). Everything Claude needs is therefore a tool, and Claude asks the creator questions in chat.
 
@@ -234,11 +234,11 @@ There are 99 functional requirements in 15 groups. Priority uses MoSCoW: Must, S
 | EDT-2 | Build segments from any of the project's clips; each segment's length is set by a cue: sentences, a word range, a number of seconds, or until the end | Must | P1 |
 | EDT-3 | Validate a spec against its schema and rules, return every error with its path and a fix, and in a dry run return the resolved timeline | Must | P1 |
 | EDT-4 | Accept a full spec or a patch, and version each save by content hash | Must | P1 |
-| EDT-5 | When a clip is too short for its cue, report it and offer: slow down (no slower than 0.8×), hold the last frame, loop, or use another clip | Must | P1 |
-| EDT-6 | Reframe to 9:16 by center crop, blurred-background fill, fit with bars or manual; with focus x, focus y and zoom | Must | P1 |
-| EDT-7 | Add slow zoom or pan per segment | Should | P1 |
-| EDT-8 | Transitions: cut and fade in P1; named crossfade styles later | Should | P1 |
-| EDT-9 | Zoom to a point, freeze frame, and speed change per segment | Should | P3 |
+| EDT-5 | When a clip is too short for its cue, report it and offer: an earlier in, a shorter cue, or another clip (never slowed, frozen or looped) | Must | P1 |
+| EDT-6 | Keep every clip's own picture: the video has the clips' own size, a clip of that size is never resized, and only a smaller clip in a project of mixed sizes is enlarged (Lanczos, with a warning); focus x and y set where a crop sits. No zoom | Must | P1 |
+| EDT-7 | Withdrawn (2026-12-11): no zoom or pan, so the picture stays as filmed | — | — |
+| EDT-8 | Every join is a cut (fades withdrawn 2026-12-11) | Must | P1 |
+| EDT-9 | Withdrawn (2026-12-11): no zoom, freeze frame or speed change | — | — |
 | EDT-10 | Blur a region of the source (for example burned-in subtitles the creator may remove) | Could | P3 |
 | EDT-11 | A spec stores its template name and version plus its own changes; changing a template re-plans only projects not yet exported, and a dry run shows the differences | Should | P2 |
 | EDT-12 | Seamless loop: the end leads back into the start, with no tail | Could | P3 |
@@ -283,7 +283,7 @@ There are 99 functional requirements in 15 groups. Priority uses MoSCoW: Must, S
 | ID | Requirement | Priority | Phase |
 | --- | --- | --- | --- |
 | RND-1 | Turn an Edit Spec into FFmpeg commands inside the engine; never accept FFmpeg arguments from Claude | Must | P1 |
-| RND-2 | Make one render per spec version: 1080×1920 in the clips' own frame rate, codec, bit depth and colour (H.264 or HEVC; HDR clips stay 10-bit HDR), at constant, visually lossless quality, AAC 48 kHz, fast-start. The reviewed render is the file that is exported | Must | P1 |
+| RND-2 | Make one render per spec version at the clips' own size (4K stays 4K), frame rate, codec, bit depth and colour (H.264 or HEVC; HDR clips stay 10-bit HDR), at constant, visually lossless quality, AAC 48 kHz, fast-start. The reviewed render is the file that is exported | Must | P1 |
 | RND-3 | Run renders as background jobs with live progress, and let them be cancelled | Must | P1 |
 | RND-4 | Log the exact command, the end of FFmpeg's error output and the time taken | Must | P1 |
 | RND-5 | Reuse an existing render when the spec hash and inputs are the same | Should | P1 |
@@ -444,7 +444,7 @@ P1 is accepted when all 15 checks below pass on a fixed test set: a landscape cl
 | ID | Criterion | How it is checked | Traces to |
 | --- | --- | --- | --- |
 | AC-1 | `process_folder` turns a folder of 10 clips, including the 7 test clips, into 10 projects In review, with no manual editing | End-to-end run in Claude Desktop | UC-1, PRJ-2, BAT-1 |
-| AC-2 | Every exported file is 1080×1920 with the clips' own frame rate, codec, bit depth and colour, AAC 48 kHz, with fast-start, and its package holds the chosen cover frame | ffprobe on every output; cover image present | RND-2, OVL-1 |
+| AC-2 | Every exported file has the clips' own size, frame rate, codec, bit depth and colour, AAC 48 kHz, with fast-start, and its package holds the chosen cover frame | ffprobe on every output; cover image present | RND-2, OVL-1 |
 | AC-3 | Integrated loudness is −14 ± 1 LUFS and true peak is at most −1 dBTP | FFmpeg ebur128 measurement | AUD-3, QA-1 |
 | AC-4 | Caption words appear within 100 ms of the spoken word, and every caption sits inside the safe zone | 20 sampled words against the timings; caption boxes against the safe-zone rectangle | CAP-1, CAP-3 |
 | AC-5 | Original sound and music drop by at least 10 dB while the voice speaks | Loudness in voice and non-voice windows | AUD-2 |
@@ -457,7 +457,7 @@ P1 is accepted when all 15 checks below pass on a fixed test set: a landscape cl
 | AC-12 | A revision creates new versions and an old one can be restored; a caption override changes the captions without new voice characters | Manual test and cost ledger | PRJ-5, CAP-6 |
 | AC-13 | Frames come from the requested times within one frame; a spec still matches the render at the same time; the storyboard lists every segment with its sentence; `fvs_listen` flags a sentence removed on purpose | Automated comparisons | SEE-2, SEE-4, SEE-5 |
 | AC-14 | One project is built from 3 clips, and 3 projects are built from one clip with different time ranges | Manual test | PRJ-1–3, UC-4 |
-| AC-15 | Claude completes at least 13 of 15 realistic tasks without help (for example, "put the drone shot under sentence 3 and zoom in at 0:07") | Scripted evaluation; transcripts reviewed to improve tool descriptions | NFR-A1 |
+| AC-15 | Claude completes at least 13 of 15 realistic tasks without help (for example, "put the drone shot under sentence 3 and show the label at 0:07") | Scripted evaluation; transcripts reviewed to improve tool descriptions | NFR-A1 |
 
 P2 to P5 requirements are checked at their own phase gates (Design Specification, section 11).
 
