@@ -227,6 +227,7 @@ class RenderService:
                        music=music, fonts_dir=fonts_rel if self.fonts_dir.is_dir() else None,
                        encoder=pick_encoder(settings.performance.device, fmt), video=fmt,
                        size=(timeline["size"][0], timeline["size"][1]),
+                       quality=settings.video.quality,
                        fps=(fmt.fps if fmt.fps and not settings.video.frame_rate else
                             output_fps([c.get("fps") for c in ctx.clips.values()],
                                        settings.video.frame_rate))),

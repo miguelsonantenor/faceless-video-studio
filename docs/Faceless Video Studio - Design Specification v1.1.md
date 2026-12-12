@@ -59,7 +59,7 @@ flowchart TB
     VAL[Validator: cues, rules]
     CMP[Compiler: spec to FFmpeg]
     REN[Renderer: one render]
-    QA[QA: 8 checks]
+    QA[QA: 9 checks]
     EXP[Exporter: package]
     DB[(SQLite database)]
     WS[(Workspace files)]
@@ -115,7 +115,7 @@ The system has 18 components with one job each. Only the Analyzer, Perception se
 | Validator          | `fvs.spec`      | Pydantic schema plus rules; cue resolution; every error with its path and a fix                                                                                                                    | Analyzer, Voice, Assets          | EDT-2–4                                    |
 | Compiler           | `fvs.compile`   | Edit Spec → render plan: inputs, filter graph, ASS file, output settings                                                                                                                           | Assets, Voice                    | RND-1, EDT-6–12, CAP-1–7, AUD-1–7, OVL-1–6 |
 | Renderer           | `fvs.render`    | Runs FFmpeg as an argument list; progress; temp file then rename; command log; reuses renders by hash                                                                                              | FFmpeg                           | RND-2–6                                    |
-| QA service         | `fvs.qa`        | The 8 checks, contact sheet, report with pass, warn or fail                                                                                                                                        | FFmpeg, Perception service       | QA-1–4                                     |
+| QA service         | `fvs.qa`        | The 9 checks (the last compares the picture with the clips' own frames), contact sheet, report with pass, warn or fail                                                                                                                                        | FFmpeg, Perception service       | QA-1–4                                     |
 | Exporter           | `fvs.export`    | Package folder, file names, .srt, cover, AI-label reminder                                                                                                                                         | File system                      | EXP-1–3                                    |
 | Stores             | `fvs.store`     | Templates, assets with licenses, voice profiles, style guide, settings; API key in the local config file                                                                                           | DB, config file                  | AUD-5, OVL-3, VO-5, SCR-6, REV-4           |
 | Activity log       | `fvs.activity`  | One plain-language line per tool call and per job event, streamed to the web app                                                                                                                   | DB, Core API                     | MCP-11, REV-1                              |

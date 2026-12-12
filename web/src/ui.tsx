@@ -104,25 +104,42 @@ export function Checks({ checks }: { checks: Check[] }) {
 
 export interface SafeZone { top: number; bottom: number; left: number; right: number }
 
-/** The render at its 9:16 shape, with TikTok's safe zone drawn over it when asked. */
+/** The render itself, at its own quality, with TikTok's safe zone drawn over it when
+ * asked. A PC that cannot show its HEVC or HDR picture (an error, or sound with no picture)
+ * gets FVS's converted H.264 copy instead, and says so; the export is always the render. */
 export function Player({ renderId, safe, empty }: { renderId: string | null;
   safe?: SafeZone | null; empty?: string }) {
   const pct = (px: number, of: number) => `${(100 * px) / of}%`;
+  const [copy, setCopy] = useState(false);
+  useEffect(() => setCopy(false), [renderId]);
+  const fallBack = () => setCopy(true);
   return (
-    <div className="player">
-      {renderId ? (
-        <video src={`/api/renders/${renderId}/video`} controls preload="metadata"
-          playsInline aria-label="The rendered video" />
-      ) : (
-        <div className="empty-player">{empty ?? "No render yet."}</div>
+    <>
+      <div className="player">
+        {renderId ? (
+          <video key={`${renderId}-${copy}`}
+            src={`/api/renders/${renderId}/video${copy ? "?copy=1" : ""}`}
+            controls preload="metadata" playsInline aria-label="The rendered video"
+            onError={copy ? undefined : fallBack}
+            onLoadedMetadata={copy ? undefined : (e) => {
+              if (!e.currentTarget.videoWidth) fallBack();  // sound only: no picture here
+            }} />
+        ) : (
+          <div className="empty-player">{empty ?? "No render yet."}</div>
+        )}
+        {safe && (
+          <div className="safe" style={{ top: pct(safe.top, 1920),
+            bottom: pct(safe.bottom, 1920), left: pct(safe.left, 1080),
+            right: pct(safe.right, 1080) }}>
+            <span>safe zone</span>
+          </div>
+        )}
+      </div>
+      {renderId && copy && (
+        <p className="tiny muted">This PC cannot show the original HEVC or HDR picture here,
+          so this is a converted preview. The exported video keeps its full quality.</p>
       )}
-      {safe && (
-        <div className="safe" style={{ top: pct(safe.top, 1920), bottom: pct(safe.bottom, 1920),
-          left: pct(safe.left, 1080), right: pct(safe.right, 1080) }}>
-          <span>safe zone</span>
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 

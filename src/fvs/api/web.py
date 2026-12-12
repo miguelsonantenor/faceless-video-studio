@@ -78,7 +78,7 @@ def where_it_stands(row: dict[str, Any], *, job: dict[str, Any] | None,
     if state in ("in_review", "claude_check") and qa is not None:
         bad = [c for c in qa.get("checks", []) if c["status"] == "fail"]
         if not bad:
-            return "All 8 checks passed" if qa["status"] == "pass" else \
+            return "All checks passed" if qa["status"] == "pass" else \
                 "Checks passed with warnings"
         return f"{len(bad)} check(s) failed: " + ", ".join(c["name"].lower() for c in bad)
     if state == "changes_requested" and note:
@@ -260,10 +260,12 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
     # ---- renders and logs ------------------------------------------------------------
 
     @app.get("/api/renders/{render_id}/video")
-    async def video(render_id: str) -> FileResponse:
-        # HEVC and HDR renders get an H.264 copy for the player (fvs.media.preview).
-        path = await run(playable, Path(render_row(render_id)["path"]),
-                         core.settings.get().performance.device)
+    async def video(render_id: str, copy: bool = False) -> FileResponse:
+        # The player shows the render itself; ``copy`` asks for its H.264 copy, for a PC
+        # that cannot show an HEVC or HDR picture (fvs.media.preview).
+        path = Path(render_row(render_id)["path"])
+        if copy:
+            path = await run(playable, path, core.settings.get().performance.device)
         return FileResponse(path, media_type="video/mp4")
 
     @app.get("/api/renders/{render_id}/sheet.jpg")

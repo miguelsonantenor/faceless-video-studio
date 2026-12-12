@@ -132,7 +132,7 @@ def test_qa_report_and_contact_sheet_are_stored(score: Core, rendered: dict) -> 
     report = json.loads(row["qa_report"])
     by_id = {c["id"]: c for c in report["checks"]}
     assert list(by_id) == ["format", "tail", "loudness", "true_peak", "voice", "safe_zone",
-                           "black_frozen", "glyphs"]
+                           "black_frozen", "glyphs", "picture"]
     for check in ("format", "tail", "loudness", "true_peak", "safe_zone", "black_frozen"):
         assert by_id[check]["status"] == "pass", by_id[check]
     assert by_id["voice"]["status"] == "warn"  # no Whisper model in the test home

@@ -667,9 +667,12 @@ function Limits({ data, onSaved }: { data: SettingsPayload; onSaved: (m: string)
 
 // ---- video defaults -----------------------------------------------------------------------
 
-const DEFAULT_KEYS = ["defaults.template", "video.frame_rate", "video.target_min_seconds",
+const DEFAULT_KEYS = ["defaults.template", "video.frame_rate", "video.quality",
+  "video.target_min_seconds",
   "video.target_max_seconds", "video.max_seconds", "render.renders_at_once",
   "safe_zone.top", "safe_zone.bottom", "safe_zone.left", "safe_zone.right"];
+
+const TEXT_KEYS = new Set(["defaults.template", "video.quality"]);  // the rest are numbers
 
 function VideoDefaults({ data, onSaved }: { data: SettingsPayload;
   onSaved: (m: string) => void }) {
@@ -695,7 +698,7 @@ function VideoDefaults({ data, onSaved }: { data: SettingsPayload;
     e.preventDefault();
     action.run(async () => {
       const body = Object.fromEntries(DEFAULT_KEYS.map((k) => [k,
-        k === "defaults.template" ? v[k] : Number(v[k])]));
+        TEXT_KEYS.has(k) ? v[k] : Number(v[k])]));
       await api("/api/settings", { method: "PATCH", body });
       onSaved("Saved. Applies to new scripts and plans; existing versions keep their values.");
     });
@@ -723,6 +726,12 @@ function VideoDefaults({ data, onSaved }: { data: SettingsPayload;
           <select value={v["video.frame_rate"]} onChange={set("video.frame_rate")}>
             <option value="0">Same as my clips (up to 60 fps)</option>
             {[24, 25, 30, 50, 60].map((k) => <option key={k} value={k}>{k} fps</option>)}
+          </select>
+        </label>
+        <label className="field">Quality
+          <select value={v["video.quality"]} onChange={set("video.quality")}>
+            <option value="visually_lossless">Visually lossless (recommended)</option>
+            <option value="maximum">Maximum (closer to the clips, larger files)</option>
           </select>
         </label>
         <label className="field">Renders at the same time

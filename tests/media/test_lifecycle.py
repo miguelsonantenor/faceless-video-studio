@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -85,7 +86,12 @@ def test_exp1_approve_writes_the_package(lcore: Core, batch: dict) -> None:
     assert (folder / "video.mp4").read_bytes() == Path(render).read_bytes()  # no re-render
     assert (folder / "caption.txt").read_text(encoding="utf-8") == \
         "Nature is wild\n\n#volcano #science\n"
-    assert Image.open(folder / "cover.jpg").size == (1080, 1920)
+    # The cover is the video's own frame, at the video's own size.
+    video = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=width,height", "-of", "json", render], capture_output=True, text=True,
+        check=True).stdout)["streams"][0]
+    assert Image.open(folder / "cover.jpg").size == (video["width"], video["height"])
     srt = (folder / "captions.srt").read_text(encoding="utf-8")
     assert srt.count(" --> ") == 3 and "lightning" in srt
     info = json.loads((folder / "project.json").read_text(encoding="utf-8"))
@@ -181,6 +187,11 @@ def test_rev2_the_web_app_plays_and_shows_the_render(lcore: Core, batch: dict) -
                      headers={"Range": "bytes=0-1023"})  # the player seeks with ranges
         assert part.status_code == 206 and len(part.content) == 1024
         assert part.headers["content-range"] == f"bytes 0-1023/{size}"
+        # The player gets the render itself; the copy is only for a PC that cannot show
+        # HEVC or HDR, and an 8-bit H.264 render needs none.
+        copy = c.get(f"/api/renders/{proj['render_id']}/video?copy=1",
+                     headers={"Range": "bytes=0-1023"})
+        assert copy.headers["content-range"] == f"bytes 0-1023/{size}"
         sheet = c.get(f"/api/renders/{proj['render_id']}/sheet.jpg")
         assert sheet.status_code == 200 and sheet.content[:2] == b"\xff\xd8"
         thumb = c.get(f"/api/projects/{n}/thumbs/0.jpg")

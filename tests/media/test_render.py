@@ -104,6 +104,17 @@ def test_a_4k_vertical_clip_gives_a_4k_video_with_no_resizing(rcore: Core) -> No
     assert "scale=" not in graph and "crop=" not in graph  # nothing resized or cropped
 
 
+def test_check_9_finds_the_render_true_to_its_clips(rcore: Core, rendered: dict) -> None:
+    """Even with two of its three clips enlarged (a mixed-size project), each segment
+    matches its clip's frames taken through the same fit and captions."""
+    with rcore.db.connect() as conn:
+        report = json.loads(conn.execute("SELECT qa_report FROM renders WHERE id = ?",
+                                         (rendered["render_id"],)).fetchone()[0])
+    picture = next(c for c in report["checks"] if c["id"] == "picture")
+    assert picture["status"] == "pass", picture
+    assert len(report["checks"]) == 9
+
+
 def test_duration_matches_the_timeline(rcore: Core, rendered: dict) -> None:
     proj = rcore.projects.get_row(rendered["n"])
     timeline = rcore.specs.check(proj, rcore.specs.current(proj)["spec"])[1]

@@ -1,4 +1,4 @@
-"""Run the eight checks on a finished render and make its contact sheet (QA-1–3)."""
+"""Run the nine checks on a finished render and make its contact sheet (QA-1–3)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from fvs.analyze.sheet import make_sheet
 from fvs.compile.ass import layout_size
 from fvs.compile.compiler import Inputs
 from fvs.qa import checks as qa
+from fvs.qa import fidelity
 from fvs.see.listen import compare
 from fvs.see.transcripts import Transcripts, heard_words
 from fvs.spec.models import EditSpec
@@ -60,12 +61,19 @@ def run_qa(*, final: Path, folder: Path, ass_name: str | None, ass_text: str | N
     checks.append(qa.check_glyphs("".join(e["text"] for e in events),
                                   qa.font_file(fonts_dir, inputs.font), inputs.font))
 
+    step(0.9, "Comparing the picture with the clips")
+    scores = [(s["index"], fidelity.segment_score(final, s, spec, inputs, folder=folder,
+                                                  ass_name=ass_name, cancelled=cancelled))
+              for s in timeline["segments"]]
+    checks.append(qa.check_picture(scores, fidelity.frame_count(final, cancelled),
+                                   round(timeline["duration_s"] * float(inputs.fps))))
+
     sheet = final.with_suffix(".jpg")
     make_sheet(final, sheet, width=info.width, height=info.height,
                duration_s=info.duration_s, cancelled=cancelled)
     status = qa.overall(checks)
     bad = [c for c in checks if c.status != "pass"]
-    summary = ("All 8 checks passed." if not bad else
+    summary = (f"All {len(checks)} checks passed." if not bad else
                f"QA {status}: " + "; ".join(f"{c.name} {c.status} ({c.measured})" for c in bad))
     return {"status": status, "checks": [c.to_dict() for c in checks],
             "contact_sheet": str(sheet), "summary": summary}

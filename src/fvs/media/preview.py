@@ -1,11 +1,11 @@
 """A browser-playable copy of a render for the web app's player (RND-6).
 
-Renders keep the clips' own format: HEVC, and 10-bit HDR for HDR clips. Chromium (and so
-the desktop app) plays HEVC only with hardware decoding, so such a render shows a black
-picture with sound. The player gets an 8-bit H.264 copy instead, at the render's own size
-and near-lossless quality so what the creator checks looks like what exports, made once and
-kept beside the render; an HDR render is tone-mapped to SDR for it. The export is always
-the render itself, never this copy.
+Renders keep the clips' own format: HEVC, and 10-bit HDR for HDR clips. The player shows
+the render itself; Chromium (and so the desktop app) plays HEVC only with hardware decoding,
+so on a PC without it the render shows a black picture with sound, and the player falls
+back to this 8-bit H.264 copy, at the render's own size and near-lossless quality, made
+once and kept beside the render; an HDR render is tone-mapped to SDR for it. The export is
+always the render itself, never this copy.
 
 The copy is decoded and encoded on the graphics card when there is one, like the renders
 (``performance.device``), so it costs seconds rather than minutes under FVS's CPU cap; only

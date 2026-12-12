@@ -57,7 +57,7 @@ def test_where_it_stands_for_qa_and_notes() -> None:
     assert web.where_it_stands(row, job=None, qa=qa, note=None, script=None) == \
         "1 check(s) failed: loudness"
     assert web.where_it_stands(row, job=None, qa={"status": "pass", "checks": []},
-                               note=None, script=None) == "All 8 checks passed"
+                               note=None, script=None) == "All checks passed"
     assert web.where_it_stands({**row, "state": "changes_requested"}, job=None, qa=None,
                                note="hook too slow", script=None) == "Note: hook too slow"
     assert web.where_it_stands(row, job={"kind": "render", "state": "running",

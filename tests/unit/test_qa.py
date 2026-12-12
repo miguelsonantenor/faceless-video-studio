@@ -122,3 +122,16 @@ def test_overall_is_the_worst() -> None:
     checks = [qa.Check("a", "A", "pass", "", ""), qa.Check("b", "B", "warn", "", "")]
     assert qa.overall(checks) == "warn"
     assert qa.overall([*checks, qa.Check("c", "C", "fail", "", "")]) == "fail"
+
+
+def test_the_picture_check_compares_with_the_clips_own_frames() -> None:
+    good = qa.check_picture([(0, 0.994), (1, 0.998), (2, None)], frames=1251, expected=1251)
+    assert good.status == "pass" and "0.994 (segment 1)" in good.measured
+    soft = qa.check_picture([(0, 0.996), (1, 0.96)], frames=600, expected=600)
+    assert soft.status == "warn" and "timeline.segments[1]" in soft.fix
+    # A low score is never a block: grain-like noise scores low however well it is kept.
+    noisy = qa.check_picture([(0, 0.52)], frames=600, expected=600)
+    assert noisy.status == "warn" and "Maximum" in noisy.fix
+    dropped = qa.check_picture([(0, 0.995)], frames=590, expected=600)
+    assert dropped.status == "fail" and "590 frames instead of 600" in dropped.fix
+    assert qa.check_picture([(0, None)], frames=None, expected=600).status == "warn"

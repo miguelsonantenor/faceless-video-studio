@@ -1,4 +1,4 @@
-"""The eight checks run after every render (QA-1, QA-2).
+"""The nine checks run after every render (QA-1, QA-2).
 
 Each check gives pass, warn or fail with the measured value, the limit, and a fix that
 names the Edit Spec field to change. The checks only read: they never change the render.
@@ -266,6 +266,38 @@ def check_glyphs(text: str, font: Path | None, family: str) -> Check:
     return Check("glyphs", "Caption characters", "fail", "missing: " + " ".join(missing),
                  limit, "Replace those characters with captions.overrides (or in the "
                         "script with {caption|spoken}), or pick another captions.style.")
+
+
+# ---- 9. the picture keeps the clips' own -----------------------------------------------
+
+PICTURE_PASS = 0.97  # SSIM against the clips' never-encoded frames
+
+
+def check_picture(scores: list[tuple[int, float | None]], frames: int | None,
+                  expected: int) -> Check:
+    """Every segment looks like its clip's own frames (``fvs.qa.fidelity``): an exported
+    video scores about 0.99. A lower score is a warning, so the video waits for a person
+    to look rather than being blocked: grain-like noise scores low however well it is
+    encoded (pure noise measured 0.5). A dropped or added frame fails."""
+    limit = f"SSIM ≥ {PICTURE_PASS:g} against the clips' own frames, {expected} frames"
+    got = [(i, s) for i, s in scores if s is not None]
+    if not got:
+        return Check("picture", "Picture matches the clips", "warn",
+                     "could not compare", limit,
+                     "Look at the render with fvs_frames next to the clip.")
+    i, worst = min(got, key=lambda x: x[1])
+    measured = (f"lowest SSIM {worst:.3f} (segment {i + 1}), "
+                f"{'?' if frames is None else frames} frames")
+    fix = ("Render again; if it repeats, set Settings → Video → Quality to Maximum and run "
+           "`fvs doctor`.")
+    if frames is not None and abs(frames - expected) > 1:
+        return Check("picture", "Picture matches the clips", "fail", measured, limit,
+                     f"The video has {frames} frames instead of {expected}. " + fix)
+    if worst >= PICTURE_PASS:
+        return Check("picture", "Picture matches the clips", "pass", measured, limit)
+    return Check("picture", "Picture matches the clips", "warn", measured, limit,
+                 f"timeline.segments[{i}] differs from its clip: look at it next to the "
+                 "clip with fvs_frames (noise or grain lowers the score on its own). " + fix)
 
 
 def overall(checks: list[Check]) -> Status:

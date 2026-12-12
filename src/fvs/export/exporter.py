@@ -3,7 +3,7 @@
 ``output/YYYY-MM-DD/YYYY-MM-DD_NN_slug/`` holds:
 - ``video.mp4``: a copy of the reviewed render (never a second render);
 - ``caption.txt``: the post caption and hashtags;
-- ``cover.jpg``: the frame at ``cover.at_seconds``;
+- ``cover.jpg``: the frame at ``cover.at_seconds``, at the video's own size;
 - ``captions.srt``: one cue per sentence, with caption overrides applied;
 - ``project.json``: the script, Edit Spec, render and QA that made the video.
 
@@ -13,6 +13,7 @@ same project again after a reopen writes a new folder with a number on the end.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -21,9 +22,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from fvs import __version__
-from fvs.analyze.sheet import grab_frame
+from fvs.analyze.probe import probe
 from fvs.atomic import TMP_SUFFIX
+from fvs.media.encoders import HDR_TRANSFERS
+from fvs.media.preview import TONEMAP
+from fvs.media.tools import run_tool
 from fvs.projects import Projects, project_public
 from fvs.script.service import ScriptService
 from fvs.spec.models import Override
@@ -31,6 +37,22 @@ from fvs.spec.service import SpecService
 from fvs.voice.service import VoiceService
 
 SRT_LINE = 42
+
+
+def cover_image(render: Path, at: float) -> Image.Image | None:
+    """The cover: the video's frame at ``at``, at the video's own size. A JPEG cannot hold
+    HDR, so an HDR video's frame is tone-mapped the way the player's copy is."""
+    hdr = probe(render).color_transfer in HDR_TRANSFERS
+    res = run_tool("ffmpeg", ["-hide_banner", "-loglevel", "error", "-threads", "2",
+                              "-ss", f"{at:.3f}", "-i", str(render), "-frames:v", "1",
+                              "-vf", f"{TONEMAP},format=rgb24" if hdr else "format=rgb24",
+                              "-f", "image2pipe", "-c:v", "png", "-"], timeout=60)
+    if res.returncode != 0 or not res.stdout:
+        return None
+    try:
+        return Image.open(io.BytesIO(res.stdout)).convert("RGB")
+    except OSError:
+        return None
 
 
 def srt_time(t: float) -> str:
@@ -99,7 +121,7 @@ class Exporter:
             (tmp / "caption.txt").write_text(
                 caption_text(script["post_caption"], script["hashtags"]), encoding="utf-8")
             at = min(spec.cover.at_seconds, max(0.0, render["duration_s"] - 0.05))
-            cover = grab_frame(Path(render["path"]), at, (1080, 1920))
+            cover = cover_image(Path(render["path"]), at)
             if cover is not None:
                 cover.save(tmp / "cover.jpg", format="JPEG", quality=90)
             (tmp / "captions.srt").write_text(build_srt(timings, spec.captions.overrides),

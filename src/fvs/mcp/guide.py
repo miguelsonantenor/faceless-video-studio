@@ -34,7 +34,8 @@ again with allow_over_budget true.
 6. fvs_edit_plan proposes which shot plays under each sentence. Look at it with \
 fvs_storyboard (pass the proposed spec as a draft), adjust, then fvs_edit_save.
 7. fvs_render, then fvs_job_get until it is done (it waits up to 15 s per call).
-8. Claude check: the render result has a QA report (8 checks). Look at key moments with \
+8. Claude check: the render result has a QA report (9 checks, \
+the last one comparing the picture with the clips' own frames). Look at key moments with \
 fvs_frames (source render, safe_zone true) and listen with fvs_listen (target render). \
 Fix what is wrong (a new spec or script version) and render again.
 9. When it is right, the project goes to the creator's review queue. The creator \

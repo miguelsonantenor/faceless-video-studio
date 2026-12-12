@@ -125,6 +125,20 @@ def test_renders_use_uncapped_constant_quality() -> None:
     assert h264[h264.index("-cq") + 1] == "18" and h264[h264.index("-b:v") + 1] == "0"
 
 
+def test_maximum_quality_is_five_steps_better_everywhere() -> None:
+    """Settings → Video → Quality: maximum lowers CRF/CQ/QP by 5 and doubles the ceiling."""
+    best = encoders.output_args("hevc_nvenc", encoders.VideoFormat("hevc"), quality="maximum")
+    assert best[best.index("-cq") + 1] == "12" and best[best.index("-maxrate") + 1] == "160M"
+    x264 = encoders.output_args("libx264", encoders.SDR_H264, quality="maximum")
+    assert x264[x264.index("-crf") + 1] == "12"
+    amf = encoders.output_args("h264_amf", encoders.SDR_H264, quality="maximum")
+    assert (amf[amf.index("-qp_i") + 1], amf[amf.index("-qp_p") + 1]) == ("12", "14")
+    vt = encoders.output_args("hevc_videotoolbox", encoders.VideoFormat("hevc"),
+                              quality="maximum")
+    assert vt[vt.index("-q:v") + 1] == "90"
+    assert "maximum" not in "".join(_plan().args)  # the default stays visually lossless
+
+
 def test_the_output_keeps_the_clips_exact_frame_rate() -> None:
     """59.94 fps phone footage stays 60000/1001, not rounded to 60; mixed or faster
     clips fall back to output_fps."""

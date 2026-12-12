@@ -38,6 +38,9 @@ class VideoSettings(_Group):
     max_seconds: int = Field(60, ge=5, le=600)
     # Output frames per second: 0 = the clips' own rate, at TikTok's 24-60 fps.
     frame_rate: int = Field(0, ge=0, le=60)
+    # Encoding quality: "visually_lossless" (about 0.99 SSIM against the clips) or
+    # "maximum" (closer still, with larger files).
+    quality: Literal["visually_lossless", "maximum"] = "visually_lossless"
 
 
 class VoiceSettings(_Group):
@@ -114,6 +117,7 @@ LABELS: dict[str, str] = {
     "video.target_max_seconds": "the longest target length (seconds)",
     "video.max_seconds": "the maximum video length (seconds)",
     "video.frame_rate": "the frame rate (0 = same as the clips)",
+    "video.quality": "the encoding quality (visually lossless, or maximum)",
     "voice.daily_budget_chars": "the daily voice budget (characters)",
     "voice.budget_reset_time": "the time the budget day starts",
     "export.destination": "where approved videos go",

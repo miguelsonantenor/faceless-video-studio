@@ -82,7 +82,7 @@ RND-6,"Use hardware encoding when available, with libx264 as fallback",Should,P4
 EXP-1,"On approval, write a package folder `YYYY-MM-DD_NN_slug` holding video.mp4, caption.txt (post caption and hashtags), cover.jpg, captions.srt and project.json",Must,P1
 EXP-2,"Remind the creator, in the package and on the review screen, when the post may need TikTok's AI-generated label",Should,P2
 EXP-3,Send the video to the creator's TikTok inbox as a draft,Could,P5
-QA-1,"After every render, run 8 checks: format; duration and tail (video ends 0.3–1.0 s after the last word); loudness; true peak; voice complete (render transcript matches at least 95% of script words); captions in the safe zone; no black or frozen stretch over 0.5 s; no missing caption glyphs",Must,P1
+QA-1,"After every render, run 9 checks: format (the clips' own size and settings); duration and tail (video ends 0.3–1.0 s after the last word); loudness; true peak; voice complete (render transcript matches at least 95% of script words); captions in the safe zone; no black or frozen stretch over 0.5 s; no missing caption glyphs; the picture matches the clips (SSIM ≥ 0.97 against the clips' own frames through the same fit and captions, else a warning for a person to look; a dropped or added frame fails)",Must,P1
 QA-2,"Give each check pass, warn or fail, with the measured value, the limit and a fix that names the spec field to change",Must,P1
 QA-3,"Store a contact sheet of every render, shown to Claude and the creator",Must,P1
 QA-4,"Marking ready or approving with a failed check needs an override note, which is recorded",Must,P1

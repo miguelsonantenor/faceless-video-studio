@@ -75,6 +75,7 @@ class Inputs:
     fps: int | Fraction = FPS  # output frame rate: the clips' exact one, else output_fps
     video: VideoFormat = SDR_H264  # output codec, bit depth and colour, from video_format
     size: tuple[int, int] = (1080, 1920)  # output width and height: the clips' own
+    quality: str = "visually_lossless"  # Settings → Video → Quality
 
 
 @dataclass
@@ -305,7 +306,8 @@ def compile_render(spec: EditSpec, timeline: dict[str, Any], inputs: Inputs, *,
     g.chain([mixed], [loudnorm(spec, measured), AUDIO_FMT, peak_limiter(spec)], ["aout"])
     args = ["-y", "-hide_banner", "-nostats", "-progress", "pipe:1", *in_args,
             "-filter_complex", g.render(), "-map", "[vout]", "-map", "[aout]",
-            *output_args(inputs.encoder, inputs.video, inputs.size), "-r", str(inputs.fps),
+            *output_args(inputs.encoder, inputs.video, inputs.size, inputs.quality),
+            "-r", str(inputs.fps),
             "-c:a", "aac", "-b:a", "192k",
             "-ar", str(SAMPLE_RATE), "-ac", "2", "-movflags", "+faststart",
             "-t", f"{total:.4f}", out_name]
