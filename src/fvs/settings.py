@@ -27,6 +27,16 @@ from fvs.timeutil import now_iso
 
 MIN_FRAME_RATE = 24  # TikTok takes 24-60 fps
 
+# How the video is encoded: "visually_lossless" (constant quality, about 0.99 SSIM against
+# the clips), "maximum" (closer still, larger files) or "tiktok" (TikTok's recommended
+# 10-15 Mb/s at 1080p, more for a larger size).
+VideoQuality = Literal["visually_lossless", "maximum", "tiktok"]
+# Its colour: "clips" keeps the clips' own (HDR stays HDR), "sdr" makes standard colour
+# (8-bit H.264, BT.709; HDR clips are tone-mapped), which every phone shows the same way.
+VideoColor = Literal["clips", "sdr"]
+# Its size: "clips" keeps the clips' own (4K stays 4K); the others set the short side.
+VideoSize = Literal["clips", "1080p", "1440p", "2160p"]
+
 
 class _Group(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -38,9 +48,14 @@ class VideoSettings(_Group):
     max_seconds: int = Field(60, ge=5, le=600)
     # Output frames per second: 0 = the clips' own rate, at TikTok's 24-60 fps.
     frame_rate: int = Field(0, ge=0, le=60)
-    # Encoding quality: "visually_lossless" (about 0.99 SSIM against the clips) or
-    # "maximum" (closer still, with larger files).
-    quality: Literal["visually_lossless", "maximum"] = "visually_lossless"
+    quality: VideoQuality = "visually_lossless"
+    color: VideoColor = "clips"
+    size: VideoSize = "clips"
+
+    def output(self) -> dict[str, Any]:
+        """The settings that change the rendered file itself, so a change to any of them
+        makes the same Edit Spec another video (part of every render's hash)."""
+        return self.model_dump(include={"frame_rate", "quality", "color", "size"})
 
 
 class VoiceSettings(_Group):
@@ -117,7 +132,9 @@ LABELS: dict[str, str] = {
     "video.target_max_seconds": "the longest target length (seconds)",
     "video.max_seconds": "the maximum video length (seconds)",
     "video.frame_rate": "the frame rate (0 = same as the clips)",
-    "video.quality": "the encoding quality (visually lossless, or maximum)",
+    "video.quality": "the encoding quality (visually lossless, maximum, or TikTok's bitrate)",
+    "video.color": "the colour (the clips' own, or standard SDR)",
+    "video.size": "the video size (the clips' own, 1080p, 1440p or 2160p)",
     "voice.daily_budget_chars": "the daily voice budget (characters)",
     "voice.budget_reset_time": "the time the budget day starts",
     "export.destination": "where approved videos go",

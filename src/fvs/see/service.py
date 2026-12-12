@@ -149,7 +149,8 @@ class Perception:
     def spec_data(self, proj: dict[str, Any], *, spec: dict[str, Any] | None = None,
                   version: int | None = None, spec_hash: str | None = None
                   ) -> dict[str, Any]:
-        """A draft spec as given, a saved version, the version with a hash, or current."""
+        """A draft spec as given, a saved version (by number, else the latest with the
+        hash; a render passes both), or the current one."""
         if spec is not None:
             return spec
         if version is not None or spec_hash is not None:
@@ -277,7 +278,8 @@ class Perception:
         proj = self._project(project)
         if source == "render":
             render = self.render_row(proj)
-            data = self.spec_data(proj, spec_hash=render["spec_hash"])
+            data = self.spec_data(proj, version=render["spec_version"],
+                                  spec_hash=render["spec_hash"])
         elif source == "spec":
             data = self.spec_data(proj, spec=spec, version=version)
         else:
@@ -347,7 +349,8 @@ class Perception:
                     "sentences": sentences, "what": f"the voiceover of #{proj['number']}"}
         render = self.render_row(proj)
         spec, timeline, _, ctx = self.specs.check(
-            proj, self.spec_data(proj, spec_hash=render["spec_hash"]))
+            proj, self.spec_data(proj, version=render["spec_version"],
+                                 spec_hash=render["spec_hash"]))
         inputs, _ = self.renders.inputs(proj, spec, ctx, timeline)
         args, v_idx, m_idx = input_args(timeline, spec, inputs, audio_only=True)
         stems: dict[str, str] = {}

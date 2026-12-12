@@ -21,13 +21,16 @@ from pathlib import Path
 
 from fvs.analyze.probe import Probe, probe
 from fvs.errors import ErrorCode, FvsError
-from fvs.media.encoders import CPU_ENCODER, HDR_TRANSFERS, SDR_H264, output_args, pick_encoder
+from fvs.media.encoders import (
+    CPU_ENCODER,
+    HDR_TRANSFERS,
+    SDR_H264,
+    TONEMAP,
+    output_args,
+    pick_encoder,
+)
 from fvs.media.tools import run_tool
 
-# HDR (HLG or PQ) to SDR for the preview only: linear light in BT.709 primaries (one zscale
-# pass), then the Hable curve.
-TONEMAP = ("zscale=t=linear:npl=100:p=bt709,format=gbrpf32le,"
-           "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
 _ONE_AT_A_TIME = threading.Lock()
 
 

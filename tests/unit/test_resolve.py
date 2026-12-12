@@ -117,6 +117,24 @@ def test_the_video_has_its_clips_own_size() -> None:
     assert tie["size"] == [1080, 1920]
 
 
+def test_the_size_setting_sets_the_short_side() -> None:
+    """Settings → Video → Size: 4K clips make a 1080p video with no warning (they are
+    only made smaller); 1080p clips in a 4K video are named, since they are enlarged."""
+    two = spec(seg({"sentences": [1]}), seg({"until": "end"}, clip=2))
+    uhd = _sized((2160, 3840), (2160, 3840))
+    small = resolve(two, ctx(clips=uhd, video_size="1080p"))
+    assert small["size"] == [1080, 1920] and small["warnings"] == []
+    hd = _sized((1080, 1920), (1080, 1920))
+    big = resolve(two, ctx(clips=hd, video_size="2160p"))
+    assert big["size"] == [2160, 3840]
+    assert any("Clip #1 is 1080×1920" in w and "Settings → Video → Size 2160p" in w
+               for w in big["warnings"])
+    assert resolve(two, ctx(clips=hd, video_size="1440p"))["size"] == [1440, 2560]
+    # A landscape project keeps its shape: the setting is the short side.
+    wide = resolve(two, ctx(clips=_sized((3840, 2160), (3840, 2160)), video_size="1080p"))
+    assert wide["size"] == [1920, 1080]
+
+
 def test_shortfall_names_the_numbers_and_the_options() -> None:
     err = errors_of(spec(seg({"sentences": [1]}), seg({"sentences": [2, 3]}, clip=1, at=17.5)))
     assert err.code == ErrorCode.CUE_UNRESOLVED

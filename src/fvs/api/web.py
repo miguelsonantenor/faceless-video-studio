@@ -241,7 +241,8 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
             _, timeline, _, _ = core.specs.check(proj, current["spec"])
             seg = timeline["segments"][index]
             render = core.perception.render_row(proj) if proj["render_id"] else None
-            if render is not None and render["spec_hash"] == current["spec_hash"]:
+            if render is not None and (render["spec_version"] == current["version"]
+                                       or render["spec_hash"] == current["spec_hash"]):
                 img = grab_frame(Path(render["path"]), seg["out_start"] + 0.05, THUMB)
             else:
                 seen = core.perception.frames(source="spec", project=ref, captions=False,

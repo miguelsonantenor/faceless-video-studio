@@ -28,7 +28,8 @@ MUSIC = {"id": "a1", "name": "rain", "duration_s": 60.0, "path": "/assets/music/
 
 def _plan(measured: dict | None = None, music: dict | None = None, encoder: str = "libx264",
           video: encoders.VideoFormat = encoders.SDR_H264, fps: object = 30,
-          clips: dict | None = None, **over: object):
+          clips: dict | None = None, video_size: str = "clips",
+          hdr_clips: frozenset[int] = frozenset(), **over: object):
     clips = clips or CLIPS
     spec = EditSpec.model_validate({"project": 1, "timeline": {"segments": [
         {"clip": 1, "in": 2, "cue": {"sentences": [1]}},
@@ -36,12 +37,13 @@ def _plan(measured: dict | None = None, music: dict | None = None, encoder: str 
         {"clip": 1, "in": 9, "cue": {"until": "end"}}]}, **over})
     timeline = resolve(spec, Context(timings=TIMINGS, clips=clips,
                                      caption_styles=set(CAPTION_STYLES),
-                                     assets={MUSIC["name"]: MUSIC} if music else {}))
+                                     assets={MUSIC["name"]: MUSIC} if music else {},
+                                     video_size=video_size))
     inputs = Inputs(clips=clips, voice_path=Path("voice/v.wav"), timings=TIMINGS,
                     style=CAPTION_STYLES["bold_yellow"], font="Montserrat",
                     safe=SafeZoneSettings(), hook_text="Volcanoes make lightning",
                     fonts_dir="../../assets/fonts", music=music, encoder=encoder,
-                    video=video, fps=fps, size=tuple(timeline["size"]))
+                    video=video, fps=fps, size=tuple(timeline["size"]), hdr_clips=hdr_clips)
     return compile_render(spec, timeline, inputs, ass_name="captions/x.ass",
                           out_name="renders/x.mp4", measured=measured)
 
@@ -93,8 +95,20 @@ def test_the_output_keeps_the_clips_video_properties() -> None:
     assert (hdr.primaries, hdr.transfer, hdr.matrix) == ("bt2020", "arib-std-b67", "bt2020nc")
     assert encoders.video_format([_probe()]) == encoders.VideoFormat("hevc")
     assert encoders.video_format([_probe(), _probe("h264")]) == encoders.SDR_H264
-    assert encoders.video_format([hlg, _probe()]).transfer is None  # mixed: not HDR
+    # Mixed: not HDR; the HDR clip is tone-mapped, so the video is tagged standard colour.
+    mixed = encoders.video_format([hlg, _probe()])
+    assert not mixed.hdr and mixed.transfer == "bt709"
     assert encoders.video_format([]) == encoders.SDR_H264
+
+
+def test_standard_colour_is_8_bit_h264_whatever_the_clips() -> None:
+    """Settings → Video → Colour "sdr": 8-bit H.264; tagged BT.709 when HDR clips were
+    tone-mapped into it, untouched otherwise."""
+    hlg = _probe(transfer="arib-std-b67", pix="yuv420p10le")
+    sdr = encoders.video_format([hlg, hlg], "sdr")
+    assert (sdr.codec, sdr.ten_bit, sdr.hdr) == ("h264", False, False)
+    assert (sdr.primaries, sdr.transfer, sdr.matrix) == ("bt709", "bt709", "bt709")
+    assert encoders.video_format([_probe()], "sdr") == encoders.SDR_H264  # HEVC SDR clip
 
 
 def test_output_args_set_profile_pixel_format_and_colour() -> None:
@@ -107,7 +121,8 @@ def test_output_args_set_profile_pixel_format_and_colour() -> None:
     cpu = encoders.output_args("libx265", hdr)
     assert cpu[cpu.index("-pix_fmt") + 1] == "yuv420p10le"
     sdr = encoders.output_args("h264_nvenc", encoders.SDR_H264)
-    assert sdr == [*encoders.ENCODER_ARGS["h264_nvenc"], "-pix_fmt", "yuv420p"]  # as before
+    assert sdr == [*encoders.ENCODER_ARGS["h264_nvenc"],
+                   *encoders.CONSTANT_QUALITY["h264_nvenc"], "-pix_fmt", "yuv420p"]
     hevc = encoders.output_args("hevc_nvenc", encoders.VideoFormat("hevc"))
     assert hevc[hevc.index("-profile:v") + 1] == "main" and "-color_trc" not in hevc
 
@@ -137,6 +152,22 @@ def test_maximum_quality_is_five_steps_better_everywhere() -> None:
                               quality="maximum")
     assert vt[vt.index("-q:v") + 1] == "90"
     assert "maximum" not in "".join(_plan().args)  # the default stays visually lossless
+
+
+def test_tiktok_quality_is_a_10_to_15_mbps_bitrate() -> None:
+    """Settings → Video → Quality "tiktok": 12 Mb/s average, 15 peak at 1080p, in place of
+    constant quality; more for a larger picture."""
+    x264 = encoders.output_args("libx264", encoders.SDR_H264, quality="tiktok")
+    assert "-crf" not in x264
+    assert x264[x264.index("-b:v"):x264.index("-b:v") + 6] == ["-b:v", "12M", "-maxrate",
+                                                               "15M", "-bufsize", "30M"]
+    nvenc = encoders.output_args("h264_nvenc", encoders.SDR_H264, quality="tiktok")
+    assert "-cq" not in nvenc and nvenc[nvenc.index("-rc") + 1] == "vbr"
+    amf = encoders.output_args("hevc_amf", encoders.VideoFormat("hevc"), quality="tiktok")
+    assert "-qp_i" not in amf and amf[amf.index("-rc") + 1] == "vbr_peak"
+    uhd = encoders.output_args("hevc_nvenc", encoders.VideoFormat("hevc"), (2160, 3840),
+                               quality="tiktok")
+    assert (uhd[uhd.index("-b:v") + 1], uhd[uhd.index("-maxrate") + 1]) == ("48M", "60M")
 
 
 def test_the_output_keeps_the_clips_exact_frame_rate() -> None:
@@ -219,6 +250,25 @@ def test_a_4k_project_stays_4k() -> None:
     graph = plan.args[plan.args.index("-filter_complex") + 1]
     assert "scale=" not in graph and "crop=" not in graph
     assert plan.args[plan.args.index("-maxrate") + 1] == "320M"
+
+
+def test_a_4k_clip_in_a_1080p_video_is_made_smaller_not_cropped() -> None:
+    """Settings → Video → Size 1080p with 4K clips: the whole picture is scaled down with
+    Lanczos; nothing is cut off."""
+    uhd = {n: {**c, "width": 2160, "height": 3840} for n, c in CLIPS.items()}
+    graph = _graph(clips=uhd, video_size="1080p")
+    assert graph.count("scale=w=1080:h=1920:force_original_aspect_ratio=increase:"
+                       "flags=lanczos,crop=1080:1920") == 3
+
+
+def test_hdr_clips_in_a_standard_video_are_tone_mapped() -> None:
+    """An HDR clip in a standard-colour video is tone-mapped; in an HDR video, or an SDR
+    clip, it is not."""
+    bt709 = encoders.VideoFormat(**encoders.BT709)
+    graph = _graph(video=bt709, hdr_clips=frozenset({1}))
+    assert graph.count("tonemap=tonemap=hable") == 2  # clip 1 has two segments, clip 2 none
+    hdr = encoders.VideoFormat("hevc", True, "bt2020", "arib-std-b67", "bt2020nc")
+    assert "tonemap" not in _graph(video=hdr, hdr_clips=frozenset({1, 2}))
 
 
 def test_only_a_smaller_clip_of_a_mixed_project_is_enlarged_sharply() -> None:

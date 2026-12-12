@@ -1,16 +1,16 @@
 """Still frames of an Edit Spec without a full render (SEE-2, NFR-P2; DS 5.5).
 
 A still at output time ``t`` renders only the segment under ``t``: the clip is read from
-the matching source time and goes through the same size fit as the render (none when the
-clip has the video's size), then the caption layer at ``t``, then is shrunk to a small
-picture for viewing (only the still, never the video).
+the matching source time and goes through the same picture filters as the render (none
+when the clip already has the video's size and colour), then the caption layer at ``t``,
+then is shrunk to a small picture for viewing (only the still, never the video).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from fvs.compile.compiler import FPS, Inputs, clip_size, fit_frame
+from fvs.compile.compiler import FPS, Inputs, picture
 from fvs.compile.graph import Graph, f
 from fvs.spec.models import EditSpec
 
@@ -39,7 +39,7 @@ def still_args(spec: EditSpec, timeline: dict[str, Any], inputs: Inputs, t: floa
     clip = inputs.clips[seg["clip"]]
     g = Graph()
     chain = [f"setpts=PTS-STARTPTS+{m:.4f}/TB", f("fps", FPS),
-             *fit_frame(clip_size(clip), inputs.size, spec.reframe),
+             *picture(seg["clip"], inputs, spec.reframe),
              f"setpts=PTS-STARTPTS+{t:.4f}/TB"]
     if ass_name is not None:
         sub = f"subtitles=filename={ass_name}"

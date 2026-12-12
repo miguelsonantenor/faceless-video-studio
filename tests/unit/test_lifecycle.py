@@ -133,6 +133,21 @@ def test_rendering_a_spec_it_already_has_a_render_of_moves_on(core: Core,
     assert core.projects.get_row(proj["id"])["state"] == "claude_check"
 
 
+def test_a_changed_video_setting_makes_a_new_render(core: Core, tmp_path: Path) -> None:
+    """Settings → Video changes the file itself, so the same spec is not given its old
+    render; setting it back finds that render again."""
+    proj = _rendered(core)
+    _with_file(core, proj, tmp_path)
+    with core.db.connect() as conn:
+        conn.execute("UPDATE projects SET state = 'planned' WHERE id = ?", (proj["id"],))
+    core.settings.update({"video.color": "sdr"})
+    started = core.renders.start([proj["number"]])["items"][0]
+    assert started["status"] == "rendering"
+    core.jobs.cancel(started["job_id"])  # no workers here: nothing would run it
+    core.settings.update({"video.color": "clips"})
+    assert core.renders.start([proj["number"]])["items"][0]["status"] == "reused"
+
+
 def test_a_cancelled_render_gives_the_project_back(core: Core) -> None:  # no workers
     n = add_clip(core)
     proj = voiced_project(core, [n])

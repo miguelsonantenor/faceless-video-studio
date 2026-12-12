@@ -1,9 +1,10 @@
 """Does the render keep its clips' picture? (QA-1, check 9; the creator's rule of 2026-12-11)
 
 For a few frames in the middle of each segment the render is compared with a reference:
-the same clip frames taken through the same size fit and caption layer as the render, but
-never encoded. The score (SSIM, 1 = identical) therefore measures only what the render's
-encoding lost, not the footage itself: a soft moment of the clip is soft in both.
+the same clip frames taken through the same picture filters (size, tone mapping) and
+caption layer as the render, but never encoded. The score (SSIM, 1 = identical) therefore
+measures only what the render's encoding lost, not the footage itself: a soft moment of
+the clip is soft in both.
 
 A cut lands on the nearest frame of the clip, so the reference is compared one frame early,
 on time and one frame late, and the best of the three counts. The render's frames are also
@@ -18,7 +19,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from fvs.compile.compiler import Inputs, clip_size, fit_frame
+from fvs.compile.compiler import Inputs, picture
 from fvs.compile.graph import Graph, f
 from fvs.media.tools import run_tool
 from fvs.spec.models import EditSpec
@@ -42,7 +43,7 @@ def segment_score(render: Path, seg: dict[str, Any], spec: EditSpec, inputs: Inp
     early = float(t0 - seg["out_start"] - 1 / fps)  # the reference starts a frame early
     g = Graph()
     ref = ["setpts=PTS-STARTPTS", f("fps", inputs.fps),
-           *fit_frame(clip_size(inputs.clips[seg["clip"]]), inputs.size, spec.reframe),
+           *picture(seg["clip"], inputs, spec.reframe),
            f"setpts=PTS-STARTPTS+{float(first - 1) / float(fps):.4f}/TB"]
     if ass_name is not None:
         sub = f"subtitles=filename={ass_name}"

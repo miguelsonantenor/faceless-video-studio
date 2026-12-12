@@ -15,7 +15,8 @@ The voiceover's sentence timings define the output timeline:
    clip is on screen at a chosen time.
 5. Every boundary is snapped to the 30 fps frame grid.
 6. The video has the size of its clips (``size``): a 4K clip gives a 4K video. When the
-   clips differ, it takes the largest and each smaller clip is reported, since only it
+   clips differ, it takes the largest. Settings → Video → Size can set the short side
+   instead (1080p, 1440p, 2160p). Clips smaller than the video are reported, since they
    would be enlarged.
 7. Rules: hook ≤ 8 words, caption style and music asset exist, override words exist,
    cover inside the video, total within ``output.max_seconds``.
@@ -29,20 +30,35 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from fvs.errors import ErrorCode, FvsError
+from fvs.settings import VideoSize
 from fvs.spec.models import EditSpec
 
 FPS = 30
 HALF_FRAME = 0.5 / FPS
 HOOK_MAX_WORDS = 8
+SHORT_SIDES = {"1080p": 1080, "1440p": 1440, "2160p": 2160}  # Settings → Video → Size
 
 
-def frame_size(clips: list[dict[str, Any]]) -> tuple[int, int]:
-    """The video's width and height: the largest clip's own upright size (even numbers,
-    as 4:2:0 video needs), so nothing is scaled down; between equal sizes, vertical."""
-    sized = [(int(c.get("width") or 0) // 2 * 2, int(c.get("height") or 0) // 2 * 2)
-             for c in clips]
-    sized = [s for s in sized if s[0] and s[1]]
-    return max(sized, key=lambda s: (s[0] * s[1], s[1] > s[0])) if sized else (1080, 1920)
+def _even(n: float) -> int:
+    """``n`` rounded down to an even number of pixels, as 4:2:0 video needs."""
+    return int(n) // 2 * 2
+
+
+def clip_size(clip: dict[str, Any]) -> tuple[int, int]:
+    """A clip's upright size (what the decoder gives after rotation) in even numbers."""
+    return _even(clip.get("width") or 0), _even(clip.get("height") or 0)
+
+
+def frame_size(clips: list[dict[str, Any]], setting: VideoSize = "clips") -> tuple[int, int]:
+    """The video's width and height: the largest clip's own upright size (between equal
+    sizes, vertical), so nothing is scaled down; with a size setting, that shape with the
+    setting's short side."""
+    sized = [s for s in map(clip_size, clips) if s[0] and s[1]]
+    w, h = max(sized, key=lambda s: (s[0] * s[1], s[1] > s[0])) if sized else (1080, 1920)
+    if setting == "clips":
+        return w, h
+    scale = SHORT_SIDES[setting] / min(w, h)
+    return _even(w * scale), _even(h * scale)
 
 
 def snap(t: float) -> float:
@@ -56,6 +72,7 @@ class Context:
     caption_styles: set[str]
     assets: dict[str, dict[str, Any]] = field(default_factory=dict)  # music by name and ID
     script_hook: str | None = None
+    video_size: VideoSize = "clips"  # Settings → Video → Size
     # each clip's marked moments: clip number -> name in lower case -> clip time
     moments: dict[int, dict[str, float]] = field(default_factory=dict)
 
@@ -246,16 +263,20 @@ class _Resolver:
                 "segments": out, "warnings": self.warnings}
 
     def _size(self, segments: list[dict[str, Any]]) -> tuple[int, int]:
-        """The video's size, with a warning for each clip that would not keep its own."""
+        """The video's size, with a warning for each clip that would be enlarged."""
         used = {s["clip"]: self.ctx.clips[s["clip"]] for s in segments}
-        w, h = frame_size(list(used.values()))
+        setting = self.ctx.video_size
+        w, h = frame_size(list(used.values()), setting)
+        why, fix = (("the size of its largest clip", "Use clips of one size")
+                    if setting == "clips" else
+                    (f"Settings → Video → Size {setting}",
+                     "Choose a smaller size, or the clips' own, in Settings → Video"))
         for number, clip in used.items():
-            cw, ch = int(clip.get("width") or 0) // 2 * 2, int(clip.get("height") or 0) // 2 * 2
+            cw, ch = clip_size(clip)
             if cw and ch and (cw < w or ch < h):
                 self.warnings.append(
-                    f"Clip #{number} is {cw}×{ch}, so to fill this {w}×{h} video (the size "
-                    "of its largest clip) it would be enlarged and look softer. Use clips "
-                    "of one size to keep every shot sharp.")
+                    f"Clip #{number} is {cw}×{ch}, so to fill this {w}×{h} video ({why}) "
+                    f"it would be enlarged and look softer. {fix} to keep every shot sharp.")
         return w, h
 
     def _rules(self) -> None:

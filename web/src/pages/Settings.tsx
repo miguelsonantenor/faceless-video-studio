@@ -668,11 +668,9 @@ function Limits({ data, onSaved }: { data: SettingsPayload; onSaved: (m: string)
 // ---- video defaults -----------------------------------------------------------------------
 
 const DEFAULT_KEYS = ["defaults.template", "video.frame_rate", "video.quality",
-  "video.target_min_seconds",
+  "video.color", "video.size", "video.target_min_seconds",
   "video.target_max_seconds", "video.max_seconds", "render.renders_at_once",
   "safe_zone.top", "safe_zone.bottom", "safe_zone.left", "safe_zone.right"];
-
-const TEXT_KEYS = new Set(["defaults.template", "video.quality"]);  // the rest are numbers
 
 function VideoDefaults({ data, onSaved }: { data: SettingsPayload;
   onSaved: (m: string) => void }) {
@@ -698,9 +696,10 @@ function VideoDefaults({ data, onSaved }: { data: SettingsPayload;
     e.preventDefault();
     action.run(async () => {
       const body = Object.fromEntries(DEFAULT_KEYS.map((k) => [k,
-        TEXT_KEYS.has(k) ? v[k] : Number(v[k])]));
+        typeof data.settings[k] === "number" ? Number(v[k]) : v[k]]));
       await api("/api/settings", { method: "PATCH", body });
-      onSaved("Saved. Applies to new scripts and plans; existing versions keep their values.");
+      onSaved("Saved. Lengths and the template apply to new scripts and plans; the frame "
+        + "rate, quality, colour and size apply to the next render of each video.");
     });
   };
 
@@ -732,6 +731,21 @@ function VideoDefaults({ data, onSaved }: { data: SettingsPayload;
           <select value={v["video.quality"]} onChange={set("video.quality")}>
             <option value="visually_lossless">Visually lossless (recommended)</option>
             <option value="maximum">Maximum (closer to the clips, larger files)</option>
+            <option value="tiktok">TikTok upload, 10–15 Mb/s</option>
+          </select>
+        </label>
+        <label className="field">Colour
+          <select value={v["video.color"]} onChange={set("video.color")}>
+            <option value="clips">Same as my clips</option>
+            <option value="sdr">Standard (SDR), for TikTok</option>
+          </select>
+        </label>
+        <label className="field">Size
+          <select value={v["video.size"]} onChange={set("video.size")}>
+            <option value="clips">Same as my clips</option>
+            <option value="1080p">1080p, for TikTok</option>
+            <option value="1440p">1440p</option>
+            <option value="2160p">4K</option>
           </select>
         </label>
         <label className="field">Renders at the same time
@@ -741,6 +755,10 @@ function VideoDefaults({ data, onSaved }: { data: SettingsPayload;
           </select>
         </label>
       </div>
+      <p className="small muted">"Same as my clips" keeps their size (4K stays 4K), colour (HDR
+        stays HDR) and full quality. The TikTok choices follow TikTok's upload advice: 1080p,
+        standard colour, 10–15 Mb/s. A size larger than the clips enlarges them without adding
+        detail.</p>
       <div className="grid-fields">
         {num("video.target_min_seconds", "Target length from (s)", { min: 5, max: 180 })}
         {num("video.target_max_seconds", "Target length to (s)", { min: 5, max: 180 })}

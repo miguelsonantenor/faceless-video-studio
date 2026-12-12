@@ -4,21 +4,24 @@ Stages, each a function so a new edit feature means one schema field and one sta
 change (NFR-M2):
 
 1. Resolve: done by ``fvs.spec.resolve`` before this module is called.
-2. Video per segment: seek and cut at the input, the output frame rate, exact trim. The
-   picture keeps the clip's own size: a clip the size of the video passes untouched, a
-   larger one is only cropped, and only a smaller clip in a project of mixed sizes is
-   enlarged (Lanczos). There is no zoom, pan, fade, slow motion, freeze or loop.
+2. Video per segment: seek and cut at the input, the output frame rate, the picture
+   (``picture``), exact trim. A clip the size of the video passes untouched; otherwise it
+   is scaled with Lanczos until it covers the video (smaller only for a smaller
+   Settings → Video → Size, larger only for a smaller clip or a larger setting) and the
+   rest cropped. An HDR clip in a standard-colour video is tone-mapped. There is no zoom,
+   pan, fade, slow motion, freeze or loop.
 3. Join: every segment follows the last with a cut (``concat``).
 4. (P2 overlays.)
 5. Captions and hook: one ASS file, burned in last with ``subtitles``.
 6. Audio: voice; the clips' own sound per segment (mute, duck or keep); music from
    ``start_at``, looped, faded; ducking under the voice; mix; loudness in two passes
    (an audio-only pass measures, the render applies the measured values).
-7. Output: the clips' own size (``timeline["size"]``: 4K stays 4K) and settings
-   (``video_format``): their exact frame rate (60000/1001 stays 59.94; else
+7. Output: by default the clips' own size (``timeline["size"]``: 4K stays 4K) and
+   settings (``video_format``): their exact frame rate (60000/1001 stays 59.94; else
    ``output_fps``), codec, bit depth and colour (HEVC clips stay HEVC, HDR clips stay
-   10-bit HDR, else H.264 8-bit) at constant, visually lossless quality; AAC 48 kHz,
-   fast start, progress. Cuts sit on the 1/30 s timeline grid.
+   10-bit HDR, else H.264 8-bit) at constant, visually lossless quality. Settings → Video
+   can set the frame rate, size, standard colour and TikTok's bitrate instead. AAC
+   48 kHz, fast start, progress. Cuts sit on the 1/30 s timeline grid.
 
 Ducking uses a volume envelope built from the voiceover's sentence times (0.15 s ramps)
 rather than a compressor keyed by the voice: the times are known exactly, so the drop
@@ -36,12 +39,18 @@ from typing import Any
 
 from fvs.compile.ass import build_ass
 from fvs.compile.graph import Graph, f
-from fvs.media.encoders import CPU_ENCODER, SDR_H264, VideoFormat, output_args
-from fvs.settings import SafeZoneSettings
+from fvs.media.encoders import CPU_ENCODER, SDR_H264, TONEMAP, VideoFormat, output_args
+from fvs.settings import SafeZoneSettings, VideoQuality
 from fvs.spec.models import EditSpec, Reframe
+from fvs.spec.resolve import clip_size
 
 FPS = 30
 TIKTOK_RATES = (24, 25, 30, 50, 60)
+SAMPLE_RATE = 48_000
+DUCK_RAMP_S = 0.15
+INPUT_MARGIN_S = 0.25  # read a little past the cut so the trim, not the input, ends it
+AUDIO_FMT = f("aformat", sample_rates=SAMPLE_RATE, channel_layouts="stereo")
+DECODE_THREADS = 4  # per clip input (see input_args)
 
 
 def output_fps(clip_rates: list[float | None], setting: int = 0) -> int:
@@ -53,11 +62,6 @@ def output_fps(clip_rates: list[float | None], setting: int = 0) -> int:
     if not rates:
         return FPS
     return min(TIKTOK_RATES, key=lambda r: abs(r - min(max(rates), 60.0)))
-SAMPLE_RATE = 48_000
-DUCK_RAMP_S = 0.15
-INPUT_MARGIN_S = 0.25  # read a little past the cut so the trim, not the input, ends it
-AUDIO_FMT = f("aformat", sample_rates=SAMPLE_RATE, channel_layouts="stereo")
-DECODE_THREADS = 4  # per clip input (see input_args)
 
 
 @dataclass
@@ -74,8 +78,9 @@ class Inputs:
     encoder: str = CPU_ENCODER  # a key of ENCODER_ARGS
     fps: int | Fraction = FPS  # output frame rate: the clips' exact one, else output_fps
     video: VideoFormat = SDR_H264  # output codec, bit depth and colour, from video_format
-    size: tuple[int, int] = (1080, 1920)  # output width and height: the clips' own
-    quality: str = "visually_lossless"  # Settings → Video → Quality
+    size: tuple[int, int] = (1080, 1920)  # output width and height (timeline["size"])
+    quality: VideoQuality = "visually_lossless"  # Settings → Video → Quality
+    hdr_clips: frozenset[int] = frozenset()  # numbers of the clips filmed in HDR
 
 
 @dataclass
@@ -89,32 +94,36 @@ class RenderPlan:
 # ---- stage 2: video per segment ----------------------------------------------------------
 
 
-def fit_frame(clip_size: tuple[int, int], size: tuple[int, int],
-              r: Reframe) -> list[str]:
+def fit_frame(clip: tuple[int, int], size: tuple[int, int], r: Reframe) -> list[str]:
     """The filters that bring a clip's upright picture to the video's ``size``: none when
-    they match, a crop when the clip is larger, and only for a smaller clip (a project of
-    mixed sizes) an enlargement with Lanczos, the sharpest scaler, before the crop."""
-    (cw, ch), (w, h) = clip_size, size
+    they match; else a Lanczos scale (the sharpest scaler) until the picture just covers
+    the video, when that changes its size, and a crop of the rest at the focus point."""
+    (cw, ch), (w, h) = clip, size
     if (cw, ch) == (w, h) or not cw or not ch:  # same size, or unknown: never scale
         return []
     chain = []
-    if cw < w or ch < h:
+    if max(w / cw, h / ch) != 1:
         chain.append(f("scale", w=w, h=h, force_original_aspect_ratio="increase",
                        flags="lanczos"))
     chain.append(f("crop", w, h, x=f"(iw-ow)*{r.focus_x:g}", y=f"(ih-oh)*{r.focus_y:g}"))
     return chain
 
 
-def clip_size(clip: dict[str, Any]) -> tuple[int, int]:
-    """A clip's upright size in even numbers (what the decoder gives after rotation)."""
-    return int(clip.get("width") or 0) // 2 * 2, int(clip.get("height") or 0) // 2 * 2
+def picture(number: int, inputs: Inputs, r: Reframe) -> list[str]:
+    """The filters that make clip ``number``'s upright frames the video's picture: its
+    size (``fit_frame``), then the tone mapping when an HDR clip goes into a
+    standard-colour video. The render, its picture check and the stills all use it."""
+    chain = fit_frame(clip_size(inputs.clips[number]), inputs.size, r)
+    if number in inputs.hdr_clips and not inputs.video.hdr:
+        chain.append(TONEMAP)
+    return chain
 
 
 def _segment_video(g: Graph, idx: int, seg: dict[str, Any], spec: EditSpec,
                    inputs: Inputs) -> str:
     length = round(seg["out_end"] - seg["out_start"], 4)
     chain = ["setpts=PTS-STARTPTS", f("fps", inputs.fps),
-             *fit_frame(clip_size(inputs.clips[seg["clip"]]), inputs.size, spec.reframe),
+             *picture(seg["clip"], inputs, spec.reframe),
              # The picture is already upright, so a phone's rotation tag must not reach
              # the output (it would turn the video sideways in players).
              f("trim", duration=length), "setpts=PTS-STARTPTS",

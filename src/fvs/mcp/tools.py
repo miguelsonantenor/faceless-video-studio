@@ -706,7 +706,7 @@ def build_registry() -> Registry:
                example='{"project": 3, "patch": {"captions": {"position": "center"}}}'))
     r.add(Tool("fvs_render", "Render", "Render projects from their saved Edit Spec. Returns "
                "a job_id per project at once (or reuses an identical earlier render); wait "
-               "with fvs_job_get. Each render ends with 8 quality checks. Free.",
+               "with fvs_job_get. Each render ends with 9 quality checks. Free.",
                RenderArgs, render, idempotent=True, example='{"projects": [3]}'))
     r.add(Tool("fvs_job_get", "Check jobs", "Check jobs (or all active ones), waiting up to "
                "15 s for any of them to change. Returns state, progress, seconds left, the "

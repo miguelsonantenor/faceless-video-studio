@@ -248,7 +248,7 @@ Scripts use one sentence per line. Markup: `[pause 0.8]` adds 0.1–3 s of silen
 
 6.  **Audio**: voice track; original sound per segment; music from `start_at`, looped, trimmed and faded; ducking with `sidechaincompress` keyed by the voice; `amix`; `loudnorm` in two passes (measure the mixed audio, then apply).
 
-7.  **Output**: the clips' own size (the largest when they differ; 4K stays 4K), frame rate, codec, bit depth and colour, at constant, visually lossless quality (CQ/CRF 17-18, no bitrate target; the HEVC NVENC ceiling grows with the pixel count), AAC 48 kHz, `+faststart`, with `-progress pipe:1` for live progress.
+7.  **Output**: by default the clips' own size (the largest when they differ; 4K stays 4K), frame rate, codec, bit depth and colour, at constant, visually lossless quality (CQ/CRF 17-18, no bitrate target; the HEVC NVENC ceiling grows with the pixel count). Settings → Video can set the size (short side 1080, 1440 or 2160), standard colour (8-bit H.264, BT.709, HDR clips tone-mapped with zscale and the Hable curve), maximum quality (5 steps better) or TikTok's bitrate (12 Mb/s average, 15 peak at 1080p, scaled with the pixel count). These settings are part of the spec hash, so a change makes the next render a new one. AAC 48 kHz, `+faststart`, with `-progress pipe:1` for live progress.
 
 For still frames (`fvs_frames` with source `spec`), the same graph runs video-only at 288×512, inside the 512 px image limit of MCP-4, and outputs one frame per requested time. The graph is built with a small typed builder so labels and escaping are always right, and each stage is a module (NFR-M2).
 

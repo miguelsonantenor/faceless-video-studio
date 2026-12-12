@@ -5,8 +5,10 @@
 - The spec is validated (schema, then cue resolution and rules). A dry run returns the
   resolved timeline, or every problem, without saving.
 - Each saved version gets ``spec_hash``: a hash of the canonical spec plus its inputs
-  (clip contents, voiceover, music, caption style). The same hash is the same version,
-  and in WP4 the same render.
+  (clip contents, voiceover, music, caption style, the output settings of Settings →
+  Video). The same hash is the same video, so the same render. An input that changes
+  after the save changes the hash, so a render looks it up afresh (``hash_now``) and
+  records the version it was made from.
 """
 
 from __future__ import annotations
@@ -64,7 +66,7 @@ class SpecService:
         self.voice = voice
         self.templates = templates
         self.activity = activity
-        self.settings = settings  # for the output frame rate, part of every hash
+        self.settings = settings  # Settings → Video: the size, and every hash
         self.analyzer = analyzer  # for warnings about what the clips show
         self.marks = marks  # the clips' named moments, for segments that show one
 
@@ -78,6 +80,12 @@ class SpecService:
                                (proj["id"], proj["spec_v"])).fetchone()
         return {"version": row["version"], "spec_hash": row["spec_hash"],
                 "spec": json.loads(row["spec_json"])}
+
+    def hash_now(self, proj: dict[str, Any], current: dict[str, Any]) -> str:
+        """The hash of the video the saved spec ``current`` makes today. It differs from the
+        hash saved with it when its clips, voiceover, caption style or Settings → Video
+        changed since: then the same spec makes another video."""
+        return self.check(proj, current["spec"])[2]
 
     def context(self, proj: dict[str, Any]) -> Context:
         """Everything cue resolution needs to know about the project."""
@@ -93,7 +101,8 @@ class SpecService:
                          if "at" in m} for n, c in clips.items()},
             caption_styles=set(self.templates.caption_styles()),
             assets={**{a["name"]: a for a in assets}, **{a["id"]: a for a in assets}},
-            script_hook=self.scripts.current(proj)["hook"])
+            script_hook=self.scripts.current(proj)["hook"],
+            video_size=self.settings.get().video.size if self.settings else "clips")
 
     # ---- validating ------------------------------------------------------------------
 
@@ -154,7 +163,7 @@ class SpecService:
         music = spec.audio.music
         inputs = {
             "engine": ENGINE_VERSION,
-            "frame_rate": self.settings.get().video.frame_rate if self.settings else 0,
+            "output": self.settings.get().video.output() if self.settings else None,
             "voiceover": ctx.timings.get("voiceover_id"),
             "clips": {n: ctx.clips[n]["content_hash"] for n in used},
             "music": ({k: ctx.assets[music.asset][k] for k in ("id", "path")}

@@ -226,17 +226,18 @@ class ReviewService:
     def _restore_spec(self, proj: dict[str, Any], version: int, source: Source
                       ) -> dict[str, Any]:
         with self.db.connect() as conn:
-            row = conn.execute("SELECT spec_json, spec_hash FROM edit_specs WHERE "
+            row = conn.execute("SELECT spec_json FROM edit_specs WHERE "
                                "project_id = ? AND version = ?",
                                (proj["id"], version)).fetchone()
         if row is None:
             raise FvsError(ErrorCode.NOT_FOUND, f"Project #{proj['number']} has no Edit "
                            f"Spec version {version}.", "Call fvs_project_get to see the "
                            "versions.")
-        self.specs.check(proj, json.loads(row["spec_json"]))  # still fits the voiceover?
+        # Still fits the voiceover? And the video it makes now (with today's settings):
+        _, _, spec_hash, _ = self.specs.check(proj, json.loads(row["spec_json"]))
         with self.db.transaction() as conn:
             render = conn.execute("SELECT id FROM renders WHERE spec_hash = ?",
-                                  (row["spec_hash"],)).fetchone()
+                                  (spec_hash,)).fetchone()
             stale = set(json.loads(proj["stale_flags"]))
             if render is not None:
                 state, render_id = "claude_check", render["id"]

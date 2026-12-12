@@ -30,7 +30,7 @@ from fvs.compile.compiler import Inputs, compile_render, output_fps, parse_loudn
 from fvs.errors import ErrorCode, FvsError
 from fvs.jobs import JobCancelled, JobContext, JobQueue, StepContext
 from fvs.logs import get_logger
-from fvs.media.encoders import CPU_ENCODERS, pick_encoder, video_format
+from fvs.media.encoders import CPU_ENCODERS, HDR_TRANSFERS, pick_encoder, video_format
 from fvs.media.preview import playable, preview_path
 from fvs.media.tools import Result, run_tool
 from fvs.projects import Projects, next_state
@@ -118,7 +118,8 @@ class RenderService:
                 raise FvsError(ErrorCode.WRONG_STATE,
                                f"Project #{proj['number']} has no Edit Spec to render.",
                                "Save one with fvs_edit_save first.")
-            existing = self._existing(current["spec_hash"])
+            spec_hash = self.specs.hash_now(proj, current)
+            existing = self._existing(spec_hash)
             if existing is not None:
                 items.append(self._reuse(proj, existing))
                 continue
@@ -126,7 +127,7 @@ class RenderService:
             job = self.jobs.submit("render", {"spec_version": current["version"],
                                               "source": source},
                                    project_id=proj["id"], reuse_done=False,
-                                   idempotency_key=f"render:{current['spec_hash']}")
+                                   idempotency_key=f"render:{spec_hash}")
             with self.db.transaction() as conn:
                 row = self.projects.get_row(proj["id"], conn)
                 self.projects.advance(conn, row, "render_started")
@@ -141,7 +142,7 @@ class RenderService:
                 "summary": f"{len(items) - reused} render(s) started, {reused} reused."}
 
     def _reuse(self, proj: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
-        """Point the project at an earlier render of the same spec (RND-5)."""
+        """Point the project at an earlier render of the same video (RND-5)."""
         with self.db.transaction() as conn:
             row = self.projects.get_row(proj["id"], conn)
             # Also when the project already points at this render (a spec restored or
@@ -196,7 +197,7 @@ class RenderService:
             raise FvsError(ErrorCode.WRONG_STATE,
                            f"Project #{proj['number']} has no Edit Spec to render.",
                            "Add the plan step, or save a spec with fvs_edit_save.")
-        existing = self._existing(current["spec_hash"])
+        existing = self._existing(self.specs.hash_now(proj, current))
         if existing is not None:
             return self._reuse(proj, existing)
         with self.db.transaction() as conn:
@@ -219,8 +220,8 @@ class RenderService:
         music = ctx.assets.get(spec.audio.music.asset) if spec.audio.music else None
         fonts_rel = Path("..", "..", "assets", "fonts").as_posix()  # from the project folder
         settings = self.settings.get()
-        # Keep the clips' own video properties (codec, bit depth, HDR colour).
-        fmt = video_format(probe(Path(c["path"])) for c in ctx.clips.values())
+        probes = {n: probe(Path(c["path"])) for n, c in ctx.clips.items()}
+        fmt = video_format(probes.values(), settings.video.color)
         return (Inputs(clips=ctx.clips, voice_path=Path(voice["audio_path"]),
                        timings=ctx.timings, style=style, font=family,
                        safe=settings.safe_zone, hook_text=ctx.script_hook,
@@ -228,6 +229,8 @@ class RenderService:
                        encoder=pick_encoder(settings.performance.device, fmt), video=fmt,
                        size=(timeline["size"][0], timeline["size"][1]),
                        quality=settings.video.quality,
+                       hdr_clips=frozenset(n for n, p in probes.items()
+                                           if p.color_transfer in HDR_TRANSFERS),
                        fps=(fmt.fps if fmt.fps and not settings.video.frame_rate else
                             output_fps([c.get("fps") for c in ctx.clips.values()],
                                        settings.video.frame_rate))),
@@ -307,12 +310,12 @@ class RenderService:
                        "log": str(log_path)}
         with self.db.transaction() as conn:
             conn.execute(
-                "INSERT INTO renders (id, project_id, spec_hash, path, duration_s, bytes, "
-                "qa_report, contact_sheet_path, command_log, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (render_id, proj["id"], spec_hash, str(final), info.duration_s,
-                 final.stat().st_size, json.dumps(report), report.get("contact_sheet"),
-                 json.dumps(command_log), now_iso()))
+                "INSERT INTO renders (id, project_id, spec_hash, spec_version, path, "
+                "duration_s, bytes, qa_report, contact_sheet_path, command_log, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (render_id, proj["id"], spec_hash, current["version"], str(final),
+                 info.duration_s, final.stat().st_size, json.dumps(report),
+                 report.get("contact_sheet"), json.dumps(command_log), now_iso()))
             row = self.projects.get_row(proj["id"], conn)
             self.projects.advance(conn, row, "render_done", fields={"render_id": render_id},
                                   stale_remove=("render",))

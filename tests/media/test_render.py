@@ -104,6 +104,26 @@ def test_a_4k_vertical_clip_gives_a_4k_video_with_no_resizing(rcore: Core) -> No
     assert "scale=" not in graph and "crop=" not in graph  # nothing resized or cropped
 
 
+def test_the_tiktok_settings_make_a_1080p_standard_video(rcore: Core) -> None:
+    """Settings → Video at 1080p, standard colour and TikTok's bitrate: a 4K clip gives a
+    1080×1920 8-bit H.264 video, scaled down whole (not cropped), still true to its clip."""
+    tiktok = {"video.size": "1080p", "video.color": "sdr", "video.quality": "tiktok"}
+    rcore.settings.update(tiktok)
+    try:
+        result = _render(rcore, _ready(rcore, ["uhd_portrait.mp4"]))
+    finally:
+        rcore.settings.update({"video.size": "clips", "video.color": "clips",
+                               "video.quality": "visually_lossless"})
+    v = next(s for s in _ffprobe(result["path"])["streams"] if s["codec_type"] == "video")
+    assert (v["width"], v["height"], v["codec_name"], v["pix_fmt"]) == (1080, 1920, "h264",
+                                                                        "yuv420p")
+    assert result["qa"]["status"] != "fail", result["qa"]
+    with rcore.db.connect() as conn:
+        command = json.loads(conn.execute("SELECT command_log FROM renders WHERE id = ?",
+                                          (result["render_id"],)).fetchone()[0])["render"]
+    assert "scale=w=1080:h=1920" in command and "-maxrate 15M" in command
+
+
 def test_check_9_finds_the_render_true_to_its_clips(rcore: Core, rendered: dict) -> None:
     """Even with two of its three clips enlarged (a mixed-size project), each segment
     matches its clip's frames taken through the same fit and captions."""
