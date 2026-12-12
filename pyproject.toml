@@ -1,6 +1,6 @@
 [project]
 name = "fvs"
-version = "0.1.4"
+version = "0.1.5"
 description = "Faceless Video Studio: a local core and MCP server that lets Claude turn clips into finished TikTok videos"
 readme = "docs/README.md"
 requires-python = ">=3.12"
