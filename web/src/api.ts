@@ -253,9 +253,12 @@ export interface ProjectDetail {
   jobs: { id: string; kind: string; state: string; created_at: string }[];
 }
 
+/** The folders the creator can change in Settings. */
+export interface CreatorFolders { input: string; output: string; inspiration: string }
+
 export interface SettingsPayload {
   settings: Record<string, string | number | boolean>;
   elevenlabs: { configured: boolean; key_last4: string | null };
-  folders: { input: string; workspace: string; output: string; inspiration: string };
+  folders: CreatorFolders & { workspace: string };
   mcp: { address: string; token_last4: string };
 }

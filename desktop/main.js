@@ -3,7 +3,7 @@
 // yet, shows the core's web app in one window, and stops the core again on exit unless
 // renders or voiceovers are still running.
 
-const { app, BrowserWindow, Menu, dialog, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = require("electron");
 const { spawn, execFile } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
@@ -236,7 +236,10 @@ function createWindow() {
     title: "FVS",
     backgroundColor: BACKGROUND,
     icon: path.join(__dirname, "icon.png"),
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
+    webPreferences: {
+      contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
+      preload: path.join(__dirname, "preload.js"),
+    },
   });
   win.once("ready-to-show", () => win.show());
 
@@ -298,6 +301,17 @@ function createWindow() {
   boot();
 }
 
+/** Settings → Browse: Windows' folder dialog, only for the core's own pages. */
+async function pickFolder(event, title, start) {
+  if (!event.senderFrame?.url.startsWith(`${origin()}/`)) return null;
+  const pick = await dialog.showOpenDialog(win, {
+    title: String(title),
+    defaultPath: String(start),
+    properties: ["openDirectory", "createDirectory"],
+  });
+  return pick.canceled ? null : pick.filePaths[0];
+}
+
 /** Closing the window: stop the core this app started, unless work is still running. */
 async function leave() {
   const s = startedCore ? await status() : null;
@@ -335,6 +349,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
+    ipcMain.handle("pick-folder", pickFolder);
     createWindow();
   });
   app.on("window-all-closed", () => app.quit());

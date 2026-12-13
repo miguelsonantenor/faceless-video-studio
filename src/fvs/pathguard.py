@@ -28,6 +28,10 @@ READ_ONLY_AREAS = frozenset({Area.INPUT, Area.INSPIRATION})
 
 class PathGuard:
     def __init__(self, folders: Folders) -> None:
+        self.use(folders)
+
+    def use(self, folders: Folders) -> None:
+        """Allow these folders, and no others, from now on."""
         f = folders.expanded()
         # Resolve the roots too, so a root that is itself a link compares correctly.
         self.roots: dict[Area, Path] = {

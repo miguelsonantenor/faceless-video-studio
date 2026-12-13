@@ -140,7 +140,8 @@ def test_token_folders_templates_assets(client: TestClient, core: Core,
     assert client.get("/api/token").json()["token"] == core.token
     assert client.put("/api/folders", json={"output": " "}).status_code == 422
     out = tmp_path / "exports"
-    assert client.put("/api/folders", json={"output": str(out)}).json()["restart_needed"]
+    assert client.put("/api/folders", json={"output": str(out)}).json()["output"] == str(out)
+    assert client.get("/api/settings").json()["folders"]["output"] == str(out)
     assert str(out).replace("\\", "\\\\") in (core.home / "config.toml").read_text(
         encoding="utf-8")
     templates = client.get("/api/templates").json()
@@ -192,6 +193,11 @@ def test_open_folder_opens_only_fvs_folders(client: TestClient, core: Core,
     assert opened == [folders.input, folders.output, folders.inspiration]
     assert client.post("/api/open-folder", json={"folder": "C:/Windows"}).status_code == 422
     assert client.post("/api/open-folder", json={"path": "C:/Windows"}).status_code == 422
+    (folders.output / "a-file").write_text("x")
+    core.config.folders.output = folders.output / "a-file" / "gone"
+    r = client.post("/api/open-folder", json={"folder": "output"})
+    assert r.status_code == 404 and "cannot be reached" in r.json()["message"]
+    core.config.folders.output = folders.output
 
     proj = make_project(core)
     r = client.post("/api/open-folder", json={"project": proj["number"]})

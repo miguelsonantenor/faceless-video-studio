@@ -29,6 +29,7 @@ from fvs.config import save_config
 from fvs.core import Core
 from fvs.doctor import claude_desktop_config_path
 from fvs.errors import ErrorCode, FvsError
+from fvs.folders import CHANGEABLE
 from fvs.logs import register_secret
 from fvs.mcp.tools import ProjectGetArgs, project_get
 from fvs.media.preview import playable
@@ -360,15 +361,9 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
 
     @app.put("/api/folders")
     async def folders(data: Annotated[dict[str, Any], Body()]) -> dict[str, Any]:
-        out = str(data.get("output", "")).strip()
-        if not out:
-            raise FvsError(ErrorCode.SETTINGS_INVALID, "The output folder is empty.",
-                           "Type the folder where approved videos should go.")
-        core.config.folders.output = Path(out)
-        save_config(core.config, core.home)
-        core.activity.add(f"Output folder set to {out} (applies after a restart).",
-                          source="creator")
-        return {"output": out, "restart_needed": True}
+        """Change the input, output or inspiration folder; the new one is used at once."""
+        new = await run(core.change_folders, data)
+        return {name: str(getattr(new, name)) for name in CHANGEABLE}
 
     @app.post("/api/open-folder")
     async def open_folder(data: Annotated[dict[str, Any], Body()]) -> dict[str, Any]:
@@ -382,14 +377,20 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
             path = core.exporter.latest(proj)
             if path is None:
                 raise FvsError(ErrorCode.NOT_FOUND,
-                               f"#{proj['number']} has not been exported yet.",
-                               "Approve it in the review queue to export it.")
+                               f"#{proj['number']} has not been exported to "
+                               f"{core.exporter.output}.",
+                               "Approve it in the review queue to export it. A video exported "
+                               "before the output folder changed is still in the old folder.")
         elif data.get("folder") in named:
             path = named[data["folder"]]
         else:
             raise FvsError(ErrorCode.SETTINGS_INVALID, "Unknown folder.",
                            f"Use one of: {', '.join(named)}.", example='{"folder": "output"}')
-        path.mkdir(parents=True, exist_ok=True)
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise FvsError(ErrorCode.NOT_FOUND, f"The folder {path} cannot be reached.",
+                           "Connect its drive, or choose another folder in Settings.") from exc
         await run(open_in_file_manager, path)
         return {"opened": str(path)}
 

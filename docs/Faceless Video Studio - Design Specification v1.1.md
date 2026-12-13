@@ -540,7 +540,7 @@ Solid arrows are calls, dashed arrows are answers. FVS means the MCP server and 
 
 ### 10.4 Configuration
 
-Folders, the port and the API key are in `~/.fvs/config.toml`. Everything else (defaults, budget, maximum length, safe-zone margins, renders at once) is in the `settings` table, editable in the web app and through `fvs_settings`.
+Folders, the port and the API key are in `~/.fvs/config.toml`. The input, output and inspiration folders can be changed in Settings and are used at once, without a restart; they may not overlap each other or the workspace, and files are never moved. Everything else (defaults, budget, maximum length, safe-zone margins, renders at once) is in the `settings` table, editable in the web app and through `fvs_settings`.
 
 ### 10.5 Resources and performance
 

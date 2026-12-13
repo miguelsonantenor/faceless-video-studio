@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -16,9 +17,10 @@ from fvs.analyze.service import AnalysisService
 from fvs.analyze.transcribe import Whisper
 from fvs.assets import AssetService
 from fvs.batch import BatchService
-from fvs.config import Config, ensure_config, ensure_token, fvs_home
+from fvs.config import Config, Folders, ensure_config, ensure_token, fvs_home, save_config
 from fvs.events import EventBus
 from fvs.export.exporter import Exporter
+from fvs.folders import with_changes
 from fvs.inspiration import Inspiration
 from fvs.jobs import JobQueue
 from fvs.library import Library
@@ -89,12 +91,15 @@ class Core:
             register_secret(config.elevenlabs_api_key.get_secret_value())
 
         folders = config.folders.expanded()
-        for d in (folders.input, folders.workspace, folders.output, folders.inspiration):
-            d.mkdir(parents=True, exist_ok=True)  # creating an empty input folder is fine
         for sub in WORKSPACE_DIRS:
             (folders.workspace / sub).mkdir(parents=True, exist_ok=True)
         if configure_logs:
             configure_logging(folders.workspace / "logs")
+        for d in (folders.input, folders.output, folders.inspiration):
+            try:
+                d.mkdir(parents=True, exist_ok=True)  # creating an empty input folder is fine
+            except OSError as exc:  # an unplugged drive: start anyway, so Settings can fix it
+                log.warning("folder_unavailable", folder=str(d), error=str(exc))
 
         db = Database(folders.workspace / "fvs.db")
         db.migrate()
@@ -167,6 +172,19 @@ class Core:
                    renders=renders, perception=perception, reviews=reviews, exporter=exporter,
                    inspiration=inspiration,
                    batches=batches, assets=assets)
+
+    def change_folders(self, changes: Mapping[str, str]) -> Folders:
+        """Use another input, output or inspiration folder from now on, without a restart."""
+        folders = with_changes(self.config.folders, changes)
+        save_config(self.config.model_copy(update={"folders": folders}), self.home)
+        self.config.folders = folders
+        self.guard.use(folders)
+        self.exporter.output = folders.output
+        self.inspiration.folder = folders.inspiration
+        for name in changes:
+            self.activity.add(f"The {name} folder is now {getattr(folders, name)}.",
+                              source="creator")
+        return folders
 
     def start(self) -> None:
         self.jobs.recover()

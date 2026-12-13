@@ -27,6 +27,7 @@ from PIL import Image
 from fvs import __version__
 from fvs.analyze.probe import probe
 from fvs.atomic import TMP_SUFFIX
+from fvs.errors import ErrorCode, FvsError
 from fvs.media.encoders import HDR_TRANSFERS, TONEMAP
 from fvs.media.tools import run_tool
 from fvs.projects import Projects, project_public
@@ -114,7 +115,13 @@ class Exporter:
         folder = self._folder(proj)
         tmp = folder.with_name(folder.name + TMP_SUFFIX)
         shutil.rmtree(tmp, ignore_errors=True)
-        tmp.mkdir(parents=True)
+        try:
+            tmp.mkdir(parents=True)
+        except OSError as exc:
+            raise FvsError(ErrorCode.NOT_FOUND, f"FVS cannot write in the output folder "
+                           f"({self.output}): {exc.strerror or exc}.",
+                           "Connect its drive, or choose another output folder in "
+                           "Settings.") from exc
         try:
             shutil.copy2(render["path"], tmp / "video.mp4")
             (tmp / "caption.txt").write_text(

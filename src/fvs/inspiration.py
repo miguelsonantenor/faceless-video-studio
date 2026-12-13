@@ -129,11 +129,14 @@ class Inspiration:
     # ---- the folder ----------------------------------------------------------------
 
     def _set_folders(self) -> dict[str, Path]:
-        found = {ROOT_SET: self.folder} if self.folder.is_dir() else {}
-        if self.folder.is_dir():
-            for sub in sorted(self.folder.iterdir()):
-                if sub.is_dir() and not sub.name.startswith("."):
-                    found[sub.name] = sub
+        if not self.folder.is_dir():  # an unplugged drive must not erase the sets' notes
+            raise FvsError(ErrorCode.NOT_FOUND, f"The inspiration folder ({self.folder}) "
+                           "cannot be reached.", "Connect its drive, or choose another "
+                           "folder in Settings.")
+        found = {ROOT_SET: self.folder}
+        for sub in sorted(self.folder.iterdir()):
+            if sub.is_dir() and not sub.name.startswith("."):
+                found[sub.name] = sub
         return found
 
     def scan(self) -> list[dict[str, Any]]:
@@ -149,6 +152,9 @@ class Inspiration:
                     conn.execute("INSERT INTO inspiration_sets (id, name, folder, created_at) "
                                  "VALUES (?, ?, ?, ?)",
                                  (sets[name]["id"], name, str(folder), now_iso()))
+                elif sets[name]["folder"] != str(folder):  # the inspiration folder changed
+                    conn.execute("UPDATE inspiration_sets SET folder = ? WHERE id = ?",
+                                 (str(folder), sets[name]["id"]))
                 self._sync_videos(conn, sets[name]["id"], folder)
         return [self.get(name) for name in folders]
 

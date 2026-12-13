@@ -1,7 +1,8 @@
 // Settings (REV-4): the ElevenLabs key and budget, voices, connecting Claude, folders,
 // export, video defaults and the system check. The key is never shown in full.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, ONCE, useLive, type Overview, type SettingsPayload } from "../api";
+import { api, ApiError, ONCE, useLive, type CreatorFolders, type Overview,
+  type SettingsPayload } from "../api";
 import { Confirm, day, ErrorNote, Mark, n, OpenFolder, size, Toast } from "../ui";
 
 type Values = Record<string, string>;
@@ -27,8 +28,8 @@ export function Settings({ overview }: { overview: Overview | null }) {
           <ElevenLabs data={data} overview={overview} onSaved={saved} />
           <ConnectClaude data={data} onSaved={saved} />
           <Folders data={data} onSaved={saved} />
-          <Storage onSaved={saved} />
-          <InspirationSets onSaved={saved} />
+          <Storage key={Object.values(data.folders).join("|")} onSaved={saved} />
+          <InspirationSets key={data.folders.inspiration} onSaved={saved} />
           <VideoDefaults data={data} onSaved={saved} />
           <Performance data={data} onSaved={saved} />
           <SystemCheck />
@@ -394,50 +395,79 @@ function ConnectClaude({ data, onSaved }: { data: SettingsPayload;
 
 // ---- folders and export -----------------------------------------------------------------
 
+declare global {
+  interface Window {
+    /** Only in the Windows app (desktop/preload.js); a browser has no folder dialog. */
+    fvsDesktop?: { pickFolder: (title: string, start: string) => Promise<string | null> };
+  }
+}
+
+const FOLDER_FIELDS: [keyof CreatorFolders, string, string][] = [
+  ["input", "Input folder", "your clips; FVS only reads them"],
+  ["output", "Output folder", "where finished videos go"],
+  ["inspiration", "Inspiration folder", "example videos for Claude to study; FVS only reads them"],
+];
+
+function FolderField({ name, label, hint, value, onChange }: { name: keyof CreatorFolders;
+  label: string; hint: string; value: string; onChange: (path: string) => void }) {
+  const desktop = window.fvsDesktop;
+  const browse = async () => {
+    const picked = await desktop?.pickFolder(`Choose the ${label.toLowerCase()}`, value);
+    if (picked) onChange(picked);
+  };
+  return (
+    <div className="folder-row">
+      <label className="field">
+        <span>{label} <span className="muted" style={{ fontWeight: 400 }}>({hint})</span></span>
+        <input className="mono" value={value} spellCheck={false}
+          onChange={(e) => onChange(e.target.value)} />
+      </label>
+      <div className="buttons">
+        {desktop && <button type="button" onClick={browse}
+          aria-label={`Browse for the ${label.toLowerCase()}`}>Browse…</button>}
+        <OpenFolder folder={name}>Open</OpenFolder>
+      </div>
+    </div>
+  );
+}
+
 function Folders({ data, onSaved }: { data: SettingsPayload; onSaved: (m: string) => void }) {
-  const [output, setOutput] = useState(data.folders.output);
+  const [folders, setFolders] = useState<CreatorFolders>(data.folders);
   const [dest, setDest] = useState(String(data.settings["export.destination"]));
   const [autoExport, setAutoExport] = useState(Boolean(data.settings["export.auto_export_passed"]));
   const action = useAction();
 
+  const changed = FOLDER_FIELDS.map(([name]) => name)
+    .filter((name) => folders[name] !== data.folders[name]);
+
   const save = (e: FormEvent) => {
     e.preventDefault();
     action.run(async () => {
-      if (output !== data.folders.output) {
-        await api("/api/folders", { method: "PUT", body: { output } });
+      if (changed.length) {
+        setFolders(await api<CreatorFolders>("/api/folders", { method: "PUT",
+          body: Object.fromEntries(changed.map((name) => [name, folders[name]])) }));
       }
       await api("/api/settings", { method: "PATCH", body: {
         "export.destination": dest, "export.auto_export_passed": autoExport } });
-      onSaved(output !== data.folders.output
-        ? "Saved. The new output folder is used after FVS restarts." : "Saved.");
+      onSaved(changed.length ? "Saved. FVS uses the new folders from now on." : "Saved.");
     });
   };
 
   return (
     <form className="card pad-l" aria-labelledby="f-h" onSubmit={save}>
       <h2 id="f-h">Folders and export</h2>
-      <div className="folder-row">
-        <label className="field">
-          <span>Input folder <span className="muted" style={{ fontWeight: 400 }}>(your clips;
-            read only, FVS never changes it)</span></span>
-          <input className="mono" value={data.folders.input} readOnly />
-        </label>
-        <OpenFolder folder="input">Open</OpenFolder>
-      </div>
-      <div className="folder-row">
-        <label className="field">Output folder
-          <input className="mono" value={output} onChange={(e) => setOutput(e.target.value)} />
-        </label>
-        <OpenFolder folder="output">Open</OpenFolder>
-      </div>
-      <div className="folder-row">
-        <label className="field">
-          <span>Inspiration folder <span className="muted" style={{ fontWeight: 400 }}>(example
-            videos for Claude to study; read only)</span></span>
-          <input className="mono" value={data.folders.inspiration} readOnly />
-        </label>
-        <OpenFolder folder="inspiration">Open</OpenFolder>
-      </div>
+      {FOLDER_FIELDS.map(([name, label, hint]) => (
+        <FolderField key={name} name={name} label={label} hint={hint} value={folders[name]}
+          onChange={(path) => setFolders((now) => ({ ...now, [name]: path }))} />
+      ))}
+      {changed.length > 0 && (
+        <p className="small muted" role="status" style={{ margin: 0 }}>
+          Not saved yet. Files are not moved: what is in the old folder stays there.
+          {changed.includes("input") && " Projects keep using their clips from the old folder."}
+          {changed.includes("inspiration") && " Copy your example videos to the new folder"
+            + " before you save, or the notes on them are lost. Guidelines are kept."}
+        </p>
+      )}
       <fieldset>
         <legend>When a video is approved</legend>
         <label style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 32 }}>
