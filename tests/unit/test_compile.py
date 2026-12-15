@@ -303,6 +303,21 @@ def test_a_limiter_after_resampling_keeps_peaks_under_the_limit() -> None:
     assert "alimiter=limit=0.7943:attack=1:release=50:level=false:latency=true" in tail
 
 
+def test_a_faster_segment_reads_more_clip_and_plays_it_faster() -> None:
+    """EDT-9: speed 2 reads twice the footage, and its picture and sound play twice as
+    fast; the other segments are untouched."""
+    plan = _plan(timeline={"segments": [
+        {"clip": 1, "in": 2, "cue": {"sentences": [1]}, "speed": 2},
+        {"clip": 2, "in": 0.5, "cue": {"sentences": [2]}},
+        {"clip": 1, "in": 9, "cue": {"until": "end"}}]})
+    i = plan.args.index("-i")
+    assert plan.args[i - 4:i] == ["-ss", "2.0000", "-t", "3.2500"]  # 1.5 s at 2x + margin
+    graph = plan.args[plan.args.index("-filter_complex") + 1]
+    assert graph.count("setpts=(PTS-STARTPTS)/2,fps=30") == 1
+    assert graph.count("setpts=PTS-STARTPTS,fps=30") == 2
+    assert graph.count("atempo=2") == 1
+
+
 def test_mute_drops_the_original_sound() -> None:
     graph = " ".join(_plan(audio={"original": {"mode": "mute"}}).args)
     assert "[orig" not in graph and "[voice" in graph

@@ -135,6 +135,23 @@ def test_check_9_finds_the_render_true_to_its_clips(rcore: Core, rendered: dict)
     assert len(report["checks"]) == 9
 
 
+def test_edt9_a_faster_segment_is_still_true_to_its_clip(rcore: Core) -> None:
+    """A segment at speed 2 shows its clip's frames at twice the pace: the picture check
+    compares it with the clip played at that speed, and it passes."""
+    n = _ready(rcore, ["portrait.mp4"])
+    clip = number_of(rcore, "portrait.mp4")
+    rcore.specs.save(n, spec={"project": n, "timeline": {"segments": [
+        {"clip": clip, "in": 0, "cue": {"sentences": [1]}, "speed": 2},
+        {"clip": clip, "in": 0, "cue": {"until": "end"}}]}})
+    result = _render(rcore, n)
+    with rcore.db.connect() as conn:
+        row = conn.execute("SELECT command_log, qa_report FROM renders WHERE id = ?",
+                           (result["render_id"],)).fetchone()
+    assert "setpts=(PTS-STARTPTS)/2" in json.loads(row[0])["render"]
+    picture = next(c for c in json.loads(row[1])["checks"] if c["id"] == "picture")
+    assert picture["status"] == "pass", picture
+
+
 def test_duration_matches_the_timeline(rcore: Core, rendered: dict) -> None:
     proj = rcore.projects.get_row(rendered["n"])
     timeline = rcore.specs.check(proj, rcore.specs.current(proj)["spec"])[1]

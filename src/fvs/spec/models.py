@@ -85,11 +85,23 @@ def _only_plain(data: Any, what: dict[str, str]) -> Any:
     return data
 
 
+SPEED_MAX = 4.0
+
+
 class Segment(_M):
     clip: int | str
     in_: float = Field(0.0, alias="in", ge=0)
     show: Show | None = None
     cue: Cue
+    # How fast the footage plays: 2 shows twice as much of the clip in the same time. Only
+    # faster, and only when the creator asks for it (2026-12-14); never slower. Left out
+    # (None) means normal speed, so specs without it keep their content hash.
+    speed: float | None = Field(None, ge=1.0, le=SPEED_MAX)
+
+    @property
+    def pace(self) -> float:
+        """Clip seconds shown per second of video."""
+        return self.speed or 1.0
 
     @model_validator(mode="before")
     @classmethod

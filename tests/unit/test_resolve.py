@@ -1,5 +1,5 @@
-"""Cue resolution, plain cuts, the video size and error messages (DS 5.3, EDT-2, EDT-3,
-EDT-5)."""
+"""Cue resolution, plain cuts, speed, the video size and error messages (DS 5.3, EDT-2,
+EDT-3, EDT-5, EDT-9)."""
 
 from __future__ import annotations
 
@@ -96,6 +96,34 @@ def test_a_clip_too_short_for_its_cue_is_an_error_never_slowed_or_frozen() -> No
     (d,) = err.details
     assert d["problem"] == "clip #2 has 3.0 s left after 0 s but sentences 2–3 need 3.4 s."
     assert d["fix"] == "Cue less; or use another clip."
+
+
+def test_a_faster_segment_shows_more_of_its_clip_in_the_same_time() -> None:
+    """EDT-9: speed 2 plays two seconds of footage per second of video."""
+    t = resolve(spec(seg({"sentences": [1]}, at=2, speed=2), seg({"until": "end"}, at=8)), ctx())
+    fast, plain = t["segments"]
+    assert (fast["out_start"], fast["out_end"], fast["src_in"], fast["src_out"]) == (
+        0.0, 1.5, 2.0, 5.0)
+    assert fast["speed"] == 2 and "speed" not in plain
+
+
+def test_a_fast_segment_still_has_to_fit_in_its_clip() -> None:
+    err = errors_of(spec(seg({"sentences": [1]}, clip=2, speed=2.5), seg({"until": "end"})))
+    assert err.details[0]["problem"] == (
+        "clip #2 has 3.0 s left after 0 s but sentence 1 needs 3.8 s.")
+
+
+def test_a_shown_moment_at_speed_counts_clip_seconds() -> None:
+    t = resolve(spec({"clip": 1, "show": {"moment": 10, "after": 1}, "speed": 2,
+                      "cue": {"sentences": [1]}}, seg({"until": "end"})), ctx())
+    assert t["segments"][0]["src_in"] == 8.0  # 1 s of video is 2 s of clip before it
+
+
+@pytest.mark.parametrize("speed", [0.5, 0.99, 4.5])
+def test_speed_is_only_faster_and_at_most_four(speed: float) -> None:
+    """EDT-9: never slow motion (the creator's rule of 2026-12-11)."""
+    with pytest.raises(ValidationError):
+        spec(seg({"until": "end"}, speed=speed))
 
 
 def _sized(*sizes: tuple[int, int]) -> dict:

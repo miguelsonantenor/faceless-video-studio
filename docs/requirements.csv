@@ -49,7 +49,7 @@ EDT-5,"When a clip is too short for its cue, report it and offer: an earlier in,
 EDT-6,"Keep every clip's own picture: the video has the clips' own size, or the short side set in Settings → Video → Size (1080p, 1440p or 2160p); a clip of that size is never resized, any other is scaled with Lanczos until it covers the video (a clip that is enlarged gets a warning); focus x and y set where a crop sits. No zoom",Must,P1
 EDT-7,"Withdrawn (2026-12-11): no zoom or pan, so the picture stays as filmed",—,—
 EDT-8,Every join is a cut (fades withdrawn 2026-12-11),Must,P1
-EDT-9,"Withdrawn (2026-12-11): no zoom, freeze frame or speed change",—,—
+EDT-9,"A segment can play faster, speed 1 to 4, never slower; used only when the creator asks (2026-12-14). No zoom or freeze frame",Should,P1
 EDT-10,Blur a region of the source (for example burned-in subtitles the creator may remove),Could,P3
 EDT-11,"A spec stores its template name and version plus its own changes; changing a template re-plans only projects not yet exported, and a dry run shows the differences",Should,P2
 EDT-12,"Seamless loop: the end leads back into the start, with no tail",Could,P3

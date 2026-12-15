@@ -19,7 +19,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from fvs.compile.compiler import Inputs, picture
+from fvs.compile.compiler import Inputs, picture, speed_up
 from fvs.compile.graph import Graph, f
 from fvs.media.tools import run_tool
 from fvs.spec.models import EditSpec
@@ -42,7 +42,7 @@ def segment_score(render: Path, seg: dict[str, Any], spec: EditSpec, inputs: Inp
     t0 = float(first / fps)  # on the render's frame grid
     early = float(t0 - seg["out_start"] - 1 / fps)  # the reference starts a frame early
     g = Graph()
-    ref = ["setpts=PTS-STARTPTS", f("fps", inputs.fps),
+    ref = [speed_up(seg), f("fps", inputs.fps),
            *picture(seg["clip"], inputs, spec.reframe),
            f"setpts=PTS-STARTPTS+{float(first - 1) / float(fps):.4f}/TB"]
     if ass_name is not None:
@@ -62,7 +62,7 @@ def segment_score(render: Path, seg: dict[str, Any], spec: EditSpec, inputs: Inp
     clip = inputs.clips[seg["clip"]]["path"]
     res = run_tool("ffmpeg", [
         "-hide_banner", "-nostats", "-ss", f"{t0:.4f}", "-i", str(render),
-        "-ss", f"{seg['src_in'] + max(0.0, early):.4f}", "-i", clip,
+        "-ss", f"{seg['src_in'] + max(0.0, early) * seg.get('speed', 1):.4f}", "-i", clip,
         "-filter_complex", g.render(), *sum((["-map", f"[{m}]"] for m in measured), []),
         "-f", "null", "-"], cwd=folder, cancelled=cancelled, timeout=180)
     scores = [float(m.group(1)) for m in _SSIM.finditer(res.stderr or "")]

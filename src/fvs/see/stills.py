@@ -27,8 +27,9 @@ def segment_at(timeline: dict[str, Any], t: float) -> dict[str, Any]:
 
 
 def footage_time(seg: dict[str, Any], local: float) -> float:
-    """How far into the segment's footage ``local`` seconds are (kept inside it)."""
-    return max(0.0, min(local, seg["src_out"] - seg["src_in"] - 1 / FPS))
+    """How far into the segment's footage ``local`` seconds of video are, at the
+    segment's speed (kept inside it)."""
+    return max(0.0, min(local * seg.get("speed", 1), seg["src_out"] - seg["src_in"] - 1 / FPS))
 
 
 def still_args(spec: EditSpec, timeline: dict[str, Any], inputs: Inputs, t: float, *,

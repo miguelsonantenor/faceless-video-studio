@@ -187,6 +187,7 @@ The Edit Spec is the contract between Claude and the engine: Claude can set anyt
 |-------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|-------|
 | `segments[].clip`, `in`                                     | Any clip of the project; start time in that clip                                                        | P1    |
 | `segments[].cue`                                            | `{"sentences":[a,b]}`, `{"words":[from,to]}`, `{"seconds":d}`, `{"until":"end"}`                        | P1    |
+| `segments[].speed`                                          | 1–4 (default 1): the segment plays its footage that much faster, its own sound too; never slower; only when the creator asks (2026-12-14) | P1 |
 | `segments[].motion`, `transition_in`, `fit`               | Withdrawn 2026-12-11: only `none`, `cut` and `error` are accepted (kept so older specs load); FVS only cuts | — |
 | `reframe`                                                   | `focus_x`, `focus_y` (0–1): where a crop sits when a smaller clip of a mixed-size project is enlarged; no modes and no zoom (withdrawn 2026-12-11) | P1 |
 | `audio.original.mode`                                       | `mute`, `duck`, `keep`                                                                                  | P1    |

@@ -9,7 +9,8 @@ change (NFR-M2):
    is scaled with Lanczos until it covers the video (smaller only for a smaller
    Settings → Video → Size, larger only for a smaller clip or a larger setting) and the
    rest cropped. An HDR clip in a standard-colour video is tone-mapped. There is no zoom,
-   pan, fade, slow motion, freeze or loop.
+   pan, fade, slow motion, freeze or loop. A segment with a ``speed`` above 1 plays its
+   footage that much faster (only when the creator asks), its own sound too.
 3. Join: every segment follows the last with a cut (``concat``).
 4. (P2 overlays.)
 5. Captions and hook: one ASS file, burned in last with ``subtitles``.
@@ -119,10 +120,16 @@ def picture(number: int, inputs: Inputs, r: Reframe) -> list[str]:
     return chain
 
 
+def speed_up(seg: dict[str, Any]) -> str:
+    """The timestamp filter that starts the segment at 0 and plays it at its speed."""
+    speed = seg.get("speed", 1)
+    return "setpts=PTS-STARTPTS" if speed == 1 else f"setpts=(PTS-STARTPTS)/{speed:g}"
+
+
 def _segment_video(g: Graph, idx: int, seg: dict[str, Any], spec: EditSpec,
                    inputs: Inputs) -> str:
     length = round(seg["out_end"] - seg["out_start"], 4)
-    chain = ["setpts=PTS-STARTPTS", f("fps", inputs.fps),
+    chain = [speed_up(seg), f("fps", inputs.fps),
              *picture(seg["clip"], inputs, spec.reframe),
              # The picture is already upright, so a phone's rotation tag must not reach
              # the output (it would turn the video sideways in players).
@@ -180,7 +187,8 @@ def audio_stems(g: Graph, spec: EditSpec, timeline: dict[str, Any], inputs: Inpu
         for idx, seg in enumerate(timeline["segments"]):
             length = round(seg["out_end"] - seg["out_start"], 4)
             if inputs.clips[seg["clip"]]["has_audio"]:
-                chain = ["asetpts=PTS-STARTPTS", AUDIO_FMT, "apad",
+                faster = [f("atempo", seg["speed"])] if "speed" in seg else []
+                chain = ["asetpts=PTS-STARTPTS", *faster, AUDIO_FMT, "apad",
                          f("atrim", duration=length), "asetpts=PTS-STARTPTS"]
                 parts.append(g.one([f"{idx}:a"], chain, "oa"))
             else:

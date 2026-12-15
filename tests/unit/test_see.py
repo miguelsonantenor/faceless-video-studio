@@ -69,6 +69,8 @@ def test_footage_time_stays_inside_the_segment() -> None:
     seg = {"src_in": 0.0, "src_out": 1.0}
     assert footage_time(seg, 0.4) == 0.4
     assert footage_time(seg, 2.0) == pytest.approx(1 - 1 / 30)
+    fast = {"src_in": 0.0, "src_out": 3.0, "speed": 2}
+    assert footage_time(fast, 0.4) == 0.8  # EDT-9: a faster segment covers more footage
 
 
 def test_a_still_reads_the_matching_source_time_at_the_videos_own_size() -> None:

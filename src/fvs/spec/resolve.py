@@ -1,4 +1,4 @@
-"""Cue resolution and validation (DS 5.3, EDT-2, EDT-3, EDT-5, AC-6).
+"""Cue resolution and validation (DS 5.3, EDT-2, EDT-3, EDT-5, EDT-9, AC-6).
 
 The voiceover's sentence timings define the output timeline:
 
@@ -10,9 +10,9 @@ The voiceover's sentence timings define the output timeline:
    segment's end; ``until "end"`` runs to the end of the timeline.
 3. Segments follow each other with no gap or overlap and cover the whole timeline;
    every join is a cut.
-4. A segment's source runs ``in`` to ``in + length``, at the clip's own speed; it must
-   end inside the clip. With ``show`` the ``in`` is worked out so that a moment of the
-   clip is on screen at a chosen time.
+4. A segment's source runs ``in`` to ``in + length × speed`` (speed 1 unless the segment
+   sets a faster one, EDT-9); it must end inside the clip. With ``show`` the ``in`` is
+   worked out so that a moment of the clip is on screen at a chosen time.
 5. Every boundary is snapped to the 30 fps frame grid.
 6. The video has the size of its clips (``size``): a 4K clip gives a 4K video. When the
    clips differ, it takes the largest. Settings → Video → Size can set the short side
@@ -162,23 +162,25 @@ class _Resolver:
                 return 0.0, None
         lead = show.after if show.after is not None else round(show.at - video_start, 4)
         length = end - video_start
+        footage = lead * seg.pace  # clip seconds before the moment
         if not 0 <= lead < length:
             self.error(f"{path}.show", f"this segment is on screen from {video_start:.2f} to "
                        f"{end:.2f} s, so the moment cannot show {lead:.2f} s after it starts.",
                        f"Use an at from {video_start:.2f} to below {end:.2f} (after from 0 "
                        f"to below {length:.2f}), or cue the segment differently.")
             return 0.0, None
-        if moment < lead:
+        if moment < footage:
+            latest = moment / seg.pace
             self.error(f"{path}.show", f"the moment is {moment:g} s into clip #{number}, so "
                        f"it cannot show {lead:.2f} s after the segment starts.",
-                       f"Use an after of at most {moment:g} (an at of at most "
-                       f"{video_start + moment:.2f}).")
+                       f"Use an after of at most {latest:g} (an at of at most "
+                       f"{video_start + latest:.2f}).")
             return 0.0, None
-        return round(moment - lead, 3), lead
+        return round(moment - footage, 3), lead
 
     def _fit(self, k: int, start: float, number: int, length: float, what: str) -> float:
-        """Where a segment of ``length`` output seconds that starts ``start`` seconds into
-        its clip ends in the clip; it has to end inside it."""
+        """Where ``length`` seconds of footage that start ``start`` seconds into the clip
+        end in it; they have to end inside it."""
         clip = self.ctx.clips[number]
         duration = float(clip["duration_s"] or 0)
         path = f"timeline.segments[{k}]"
@@ -229,9 +231,9 @@ class _Resolver:
                            "Remove it or give it a cue with some length.")
                 cursor = max(cursor, end)
                 continue
-            length = round(end - start, 4)
+            footage = round((end - start) * seg.pace, 4)
             src_in, lead = self._in(k, seg, number, start, end)
-            src_out = self._fit(k, src_in, number, length, what)
+            src_out = self._fit(k, src_in, number, footage, what)
             if end - start < 0.4:
                 self.warnings.append(f"{path} lasts only {end - start:.2f} s.")
             clip = self.ctx.clips[number]
@@ -247,6 +249,7 @@ class _Resolver:
             out.append({
                 "index": k, "clip": number, "clip_id": self.ctx.clips[number]["id"],
                 "out_start": start, "out_end": end, "src_in": src_in, "src_out": src_out,
+                **({} if seg.pace == 1 else {"speed": seg.pace}),
                 **({} if lead is None else {"moment_at": snap(start + lead)}),
                 "sentences": [s["i"] for s in spoken],
                 "text": " ".join(s["spoken"] for s in spoken),
