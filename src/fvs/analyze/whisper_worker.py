@@ -73,7 +73,7 @@ def receive(stream: BinaryIO) -> dict[str, Any] | None:
     if head is None:
         return None
     data = _read_exactly(stream, _HEAD.unpack(head)[0])
-    return None if data is None else pickle.loads(data)  # noqa: S301 - our own child
+    return None if data is None else pickle.loads(data)  # safe: only our own child writes it
 
 
 # ---- device and model ----------------------------------------------------------------
@@ -100,7 +100,7 @@ def probe() -> Device:
 
         if ctranslate2.get_cuda_device_count() == 0:
             return CPU
-    except Exception:  # noqa: BLE001 - a broken driver must not stop transcription
+    except Exception:  # a broken driver must not stop transcription
         return CPU
     if sys.platform == "win32":
         dirs = _cuda_dll_dirs()
@@ -174,7 +174,7 @@ def serve(inp: BinaryIO, out: BinaryIO) -> None:
             send(out, {"kind": "device", "device": device.name, "warning": warning})
             for message in engine.transcribe(request["audio"], request["language"]):
                 send(out, message)
-        except Exception as exc:  # noqa: BLE001 - reported to the core, which decides
+        except Exception as exc:  # reported to the core, which decides
             send(out, {"kind": "error", "message": f"{type(exc).__name__}: {exc}"})
 
 

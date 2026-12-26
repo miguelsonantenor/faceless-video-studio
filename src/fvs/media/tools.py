@@ -64,7 +64,7 @@ def run_tool(
     """
     argv = [tool_path(name), *args]
     start = time.monotonic()
-    proc = subprocess.Popen(  # noqa: S603 - argument list, no shell
+    proc = subprocess.Popen(  # argument list, no shell
         argv,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -114,7 +114,7 @@ def _run_streaming(proc: subprocess.Popen[bytes], argv: list[str],
         for raw in proc.stdout:  # keep reading even if on_line fails, so FFmpeg never
             try:                 # blocks on a full pipe
                 on_line(raw.decode("utf-8", "replace").strip())
-            except Exception:  # noqa: BLE001, S112 - progress is best effort
+            except Exception:  # progress is best effort
                 continue
 
     def read_err() -> None:

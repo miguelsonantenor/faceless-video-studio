@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import math
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -119,7 +120,7 @@ class Planner:
                         cuts.append(idx)
                         last = idx
                 bounds = [0, *cuts, n_words]
-                for lo, hi in zip(bounds, bounds[1:], strict=False):
+                for lo, hi in pairwise(bounds):
                     p_start = a if lo == 0 else s["words"][lo]["start"]
                     p_end = b if hi == n_words else s["words"][hi]["start"]
                     pieces.append({"cue": {"words": [first_word + lo, first_word + hi - 1]},

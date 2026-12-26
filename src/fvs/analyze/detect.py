@@ -15,6 +15,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -81,8 +82,7 @@ def parse_output(stderr: str, *, duration_s: float, start_s: float,
         if c - bounds[-1] >= MIN_SCENE_S and duration_s - c >= MIN_SCENE_S:
             bounds.append(c)
     bounds.append(duration_s)
-    scenes = [{"start": _r(a), "end": _r(b)} for a, b in zip(bounds, bounds[1:], strict=False)
-              if b > a]
+    scenes = [{"start": _r(a), "end": _r(b)} for a, b in pairwise(bounds) if b > a]
 
     black = [{"start": _r(rel(float(a))), "end": _r(rel(float(b)))}
              for a, b in _BLACK_RE.findall(stderr)]

@@ -41,7 +41,7 @@ def colour(hex_rgb: str, alpha: int = 0) -> str:
 
 
 def ts(t: float) -> str:
-    cs = max(0, int(round(t * 100)))
+    cs = max(0, round(t * 100))
     return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
 
 

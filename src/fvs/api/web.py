@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Body, FastAPI, Request
+from fastapi import Body, FastAPI
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from PIL import Image
 from pydantic import SecretStr
@@ -51,11 +51,11 @@ WEB_TYPES = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2
 def open_in_file_manager(path: Path) -> None:
     """Show a folder in Explorer, Finder or the Linux file manager."""
     if sys.platform == "win32":
-        os.startfile(path)  # noqa: S606 - a folder FVS chose, never a path from the request
+        os.startfile(path)  # a folder FVS chose, never a path from the request
     elif sys.platform == "darwin":
-        subprocess.Popen(["open", str(path)])  # noqa: S603, S607
+        subprocess.Popen(["open", str(path)])
     else:
-        subprocess.Popen(["xdg-open", str(path)])  # noqa: S603, S607
+        subprocess.Popen(["xdg-open", str(path)])
 
 
 def _length(seconds: float | None) -> str | None:
@@ -95,7 +95,7 @@ def where_it_stands(row: dict[str, Any], *, job: dict[str, Any] | None,
     return STATE_LABELS[state]
 
 
-def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route list
+def add_web_routes(app: FastAPI, core: Core) -> None:  # long, but only a list of routes
     def run(fn: Any, *args: Any, **kw: Any) -> Any:
         return asyncio.to_thread(fn, *args, **kw)
 
@@ -312,7 +312,7 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
         """Fetch the speech model (about 500 MB), for the button in the system check."""
         try:
             path = await run(core.whisper.download)
-        except Exception as exc:  # noqa: BLE001 - a network failure, said plainly
+        except Exception as exc:  # a network failure, said plainly
             raise FvsError(ErrorCode.INTERNAL, f"The speech model did not download: {exc}",
                            "Check the internet connection and try again.") from exc
         core.activity.add("Downloaded the speech model.", source="creator")
@@ -438,7 +438,7 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
     # ---- the web app itself ------------------------------------------------------------
 
     @app.get("/{path:path}", include_in_schema=False)
-    async def spa(path: str, request: Request) -> Response:
+    async def spa(path: str) -> Response:
         if path.startswith(("api/", "mcp")):
             raise FvsError(ErrorCode.NOT_FOUND, f"There is no /{path}.",
                            "See /api/openapi.json for the API.")

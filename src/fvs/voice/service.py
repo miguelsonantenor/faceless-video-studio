@@ -272,7 +272,7 @@ class VoiceService:
             spans = bare_spans  # timings came back without the voice directions
         parts = split_sentences(move_alignment(alignment["alignment"], cuts, SAMPLE_RATE),
                                 spans, len(pcm) / SAMPLE_RATE)
-        edges = [int(round(t0 * SAMPLE_RATE)) for t0, _, _ in parts] + [len(pcm)]
+        edges = [round(t0 * SAMPLE_RATE) for t0, _, _ in parts] + [len(pcm)]
 
         chunks, timed, offset = [], [], 0.0
         for k, (s, (_, _, own)) in enumerate(zip(sentences, parts, strict=True)):
@@ -285,7 +285,7 @@ class VoiceService:
                           "end": round(offset + length, 3), "caption": s["caption"],
                           "spoken": s["spoken"], "pause_after_s": s["pause_after_s"],
                           "words": words})
-            pause = int(round(s["pause_after_s"] * SAMPLE_RATE))
+            pause = round(s["pause_after_s"] * SAMPLE_RATE)
             chunks += [piece, np.zeros(pause, dtype=np.float32)]
             offset += length + pause / SAMPLE_RATE
         duration = round(offset, 3)

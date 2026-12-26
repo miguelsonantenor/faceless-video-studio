@@ -54,8 +54,8 @@ class ReviewService:
                                (proj["render_id"],)).fetchone()
         return dict(row) if row else None
 
-    def _gate(self, proj: dict[str, Any], decision: str, override_qa: bool,
-              note: str | None) -> dict[str, Any] | None:
+    def _gate(self, proj: dict[str, Any], decision: str,
+              override_qa: bool) -> dict[str, Any] | None:
         """The render a ready or approve applies to, after the QA rule (QA-4)."""
         if decision not in ("ready", "approve"):
             return None
@@ -82,7 +82,7 @@ class ReviewService:
     def _one(self, ref: int | str, decision: str, note: str | None, override_qa: bool,
              by: Source) -> dict[str, Any]:
         proj = self.projects.get_row(ref)
-        render = self._gate(proj, decision, override_qa, note)
+        render = self._gate(proj, decision, override_qa)
         export = None
         if decision == "approve":
             # Check the move first, so a refused approve writes no package.

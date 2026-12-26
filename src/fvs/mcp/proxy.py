@@ -47,7 +47,7 @@ def start_core(client: httpx.Client) -> bool:
                                    | subprocess.CREATE_NO_WINDOW)
     else:
         kwargs["start_new_session"] = True
-    subprocess.Popen(self_command("serve"), **kwargs)  # noqa: S603
+    subprocess.Popen(self_command("serve"), **kwargs)
     deadline = time.monotonic() + START_WAIT_S
     while time.monotonic() < deadline:
         if core_is_up(client):

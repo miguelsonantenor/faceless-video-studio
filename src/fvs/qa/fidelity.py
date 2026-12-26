@@ -63,7 +63,7 @@ def segment_score(render: Path, seg: dict[str, Any], spec: EditSpec, inputs: Inp
     res = run_tool("ffmpeg", [
         "-hide_banner", "-nostats", "-ss", f"{t0:.4f}", "-i", str(render),
         "-ss", f"{seg['src_in'] + max(0.0, early) * seg.get('speed', 1):.4f}", "-i", clip,
-        "-filter_complex", g.render(), *sum((["-map", f"[{m}]"] for m in measured), []),
+        "-filter_complex", g.render(), *[arg for m in measured for arg in ("-map", f"[{m}]")],
         "-f", "null", "-"], cwd=folder, cancelled=cancelled, timeout=180)
     scores = [float(m.group(1)) for m in _SSIM.finditer(res.stderr or "")]
     return round(max(scores), 4) if res.returncode == 0 and scores else None

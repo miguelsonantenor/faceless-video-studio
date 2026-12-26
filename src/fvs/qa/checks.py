@@ -158,7 +158,7 @@ def caption_boxes(folder: Path, ass_name: str, fonts_dir: str | None, times: lis
     W, H = layout
     if not times:
         return []
-    frames = sorted({min(int(round(t * FPS)), int(duration_s * FPS) - 1) for t in times})
+    frames = sorted({min(round(t * FPS), int(duration_s * FPS) - 1) for t in times})
     select = "+".join(f"eq(n,{n})" for n in frames)
     sub = f"subtitles=filename={ass_name}:alpha=1"
     if fonts_dir:

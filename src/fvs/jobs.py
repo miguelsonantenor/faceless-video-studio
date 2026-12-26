@@ -157,7 +157,7 @@ class JobQueue:
             return
         try:
             hook(job)
-        except Exception:  # noqa: BLE001 - tidying up must never break the queue
+        except Exception:  # tidying up must never break the queue
             log.exception("on_cancel_failed", job_id=job_id, kind=job["kind"])
 
     def recover(self) -> dict[str, int]:
@@ -375,7 +375,7 @@ class JobQueue:
             state = "cancelled"
         except FvsError as exc:
             state, error = "failed", exc
-        except Exception as exc:  # noqa: BLE001 - a job must never kill its worker
+        except Exception as exc:  # a job must never kill its worker
             log.exception("job_crashed", job_id=row["id"], kind=row["kind"])
             state = "failed"
             error = FvsError(

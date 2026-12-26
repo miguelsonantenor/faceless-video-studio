@@ -152,11 +152,8 @@ def _join(g: Graph, labels: list[str]) -> str:
 
 
 def speech_windows(timings: dict[str, Any]) -> list[tuple[float, float]]:
-    out = []
-    for s in timings["sentences"]:
-        if s["words"]:
-            out.append((s["words"][0]["start"], s["words"][-1]["end"]))
-    return out
+    return [(s["words"][0]["start"], s["words"][-1]["end"])
+            for s in timings["sentences"] if s["words"]]
 
 
 def duck_volume(windows: list[tuple[float, float]], duck_db: float) -> str:

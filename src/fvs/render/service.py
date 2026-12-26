@@ -255,15 +255,7 @@ class RenderService:
         plan = compile_render(spec, timeline, inputs, ass_name=ass_name, out_name="-")
         if plan.ass is not None:
             write_text_atomic(folder / ass_name, plan.ass)
-        ctx.progress(0.02, "Measuring loudness")
-        measure = run_tool("ffmpeg", plan.measure_args, cwd=folder,
-                           cancelled=lambda: ctx.cancelled, timeout=600)
-        try:
-            measured = parse_loudnorm(measure.stderr)
-        except ValueError:
-            self._log(log_path, [measure])
-            raise classify(measure, log_path) from None
-
+        measure, measured = self._measure_loudness(plan.measure_args, folder, log_path, ctx)
         total = plan.duration_s
 
         def on_line(line: str) -> None:
@@ -303,35 +295,18 @@ class RenderService:
                           ass_name=ass_name if plan.ass is not None else None,
                           ass_text=plan.ass, spec=spec, timeline=timeline, inputs=inputs,
                           proj=proj, ctx=ctx)
-        render_id = uuid.uuid4().hex
         command_log = {"measure": subprocess.list2cmdline(measure.args),
                        "render": subprocess.list2cmdline(res.args),
                        "stderr_tail": res.stderr_tail(20), "seconds": render_seconds,
                        "log": str(log_path)}
-        with self.db.transaction() as conn:
-            conn.execute(
-                "INSERT INTO renders (id, project_id, spec_hash, spec_version, path, "
-                "duration_s, bytes, qa_report, contact_sheet_path, command_log, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (render_id, proj["id"], spec_hash, current["version"], str(final),
-                 info.duration_s, final.stat().st_size, json.dumps(report),
-                 report.get("contact_sheet"), json.dumps(command_log), now_iso()))
-            row = self.projects.get_row(proj["id"], conn)
-            self.projects.advance(conn, row, "render_done", fields={"render_id": render_id},
-                                  stale_remove=("render",))
+        render_id = self._save(proj, spec_hash=spec_hash, spec_version=current["version"],
+                               final=final, duration_s=info.duration_s, report=report,
+                               command_log=command_log)
         summary = (f"Rendered #{proj['number']}: a {info.duration_s:.1f} s video in "
                    f"{render_seconds:.0f} s. {report['summary']}")
-        export = None
-        if (report["status"] == "pass" and self.on_passed is not None
-                and self.settings.get().export.auto_export_passed):
-            try:
-                export = self.on_passed(proj["number"]).get("export")
-            except Exception as exc:  # noqa: BLE001 - the finished render must not be lost
-                log.warning("auto_export_failed", project=proj["number"], error=str(exc))
-                warnings.append("It passed every check but was not exported: "
-                                f"{exc.message if isinstance(exc, FvsError) else exc}")
-            else:
-                summary += " Exported, as it passed every check."
+        export = self._auto_export(proj, report, warnings)
+        if export is not None:
+            summary += " Exported, as it passed every check."
         # The render is saved and exported now; the app player's H.264 copy of an HEVC or
         # HDR render comes after, as its own step.
         ctx.progress(0.95, "Making the player's copy")
@@ -347,6 +322,52 @@ class RenderService:
                 "qa": {"status": report["status"], "summary": report["summary"]},
                 "export": export, "summary": summary}
 
+    def _measure_loudness(self, args: list[str], folder: Path, log_path: Path,
+                          ctx: JobContext) -> tuple[Result, dict[str, Any]]:
+        """The first pass of two-pass loudness normalisation: the voice and music as
+        mixed, measured before the real encode."""
+        ctx.progress(0.02, "Measuring loudness")
+        measure = run_tool("ffmpeg", args, cwd=folder, cancelled=lambda: ctx.cancelled,
+                           timeout=600)
+        try:
+            return measure, parse_loudnorm(measure.stderr)
+        except ValueError:
+            self._log(log_path, [measure])
+            raise classify(measure, log_path) from None
+
+    def _save(self, proj: dict[str, Any], *, spec_hash: str, spec_version: int,
+              final: Path, duration_s: float, report: dict[str, Any],
+              command_log: dict[str, Any]) -> str:
+        """Record the finished render and move the project on to Claude check."""
+        render_id = uuid.uuid4().hex
+        with self.db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO renders (id, project_id, spec_hash, spec_version, path, "
+                "duration_s, bytes, qa_report, contact_sheet_path, command_log, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (render_id, proj["id"], spec_hash, spec_version, str(final), duration_s,
+                 final.stat().st_size, json.dumps(report), report.get("contact_sheet"),
+                 json.dumps(command_log), now_iso()))
+            row = self.projects.get_row(proj["id"], conn)
+            self.projects.advance(conn, row, "render_done", fields={"render_id": render_id},
+                                  stale_remove=("render",))
+        return render_id
+
+    def _auto_export(self, proj: dict[str, Any], report: dict[str, Any],
+                     warnings: list[str]) -> dict[str, Any] | None:
+        """Export a render that passed every check, when Settings asks for it. A failed
+        export becomes a warning: the finished render must not be lost."""
+        if (report["status"] != "pass" or self.on_passed is None
+                or not self.settings.get().export.auto_export_passed):
+            return None
+        try:
+            return self.on_passed(proj["number"]).get("export")
+        except Exception as exc:  # the finished render must not be lost
+            log.warning("auto_export_failed", project=proj["number"], error=str(exc))
+            warnings.append("It passed every check but was not exported: "
+                            f"{exc.message if isinstance(exc, FvsError) else exc}")
+            return None
+
     def _qa(self, *, proj: dict[str, Any], ctx: JobContext, **kw: Any) -> dict[str, Any]:
         """The QA report; a check that cannot run never loses the finished render."""
         sentences = [s["spoken"] for s in self.scripts.sentences_for_voice(proj)]
@@ -356,7 +377,7 @@ class RenderService:
                           progress=lambda frac, note: ctx.progress(0.8 + 0.15 * frac, note))
         except JobCancelled:
             raise
-        except Exception as exc:  # noqa: BLE001 - reported in the QA result instead
+        except Exception as exc:  # reported in the QA result instead
             log.warning("qa_failed", project=proj["number"], error=str(exc))
             return {"status": "warn", "checks": [], "contact_sheet": None,
                     "summary": f"QA could not run ({exc}); check the render with fvs_frames "

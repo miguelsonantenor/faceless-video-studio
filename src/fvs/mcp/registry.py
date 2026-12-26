@@ -100,7 +100,7 @@ class Registry:
                 summary = out.data["summary"] if isinstance(out, Seen) else out["summary"]
             except FvsError as exc:
                 result, summary = error_result(exc), f"{name} failed: {exc.message}"
-            except Exception as exc:  # noqa: BLE001 - every failure becomes an MCP error
+            except Exception as exc:  # every failure becomes an MCP error
                 log.exception("tool_crashed", tool=name)
                 err = FvsError(ErrorCode.INTERNAL, f"{name} hit an unexpected error: {exc}",
                                "Try again; if it repeats, run `fvs doctor` and check the "
