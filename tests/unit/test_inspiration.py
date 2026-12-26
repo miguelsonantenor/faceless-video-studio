@@ -139,3 +139,66 @@ def test_a_set_keeps_its_written_guideline_with_a_number(core: Core) -> None:
     assert [s["name"] for s in insp.scan()] == [ROOT_SET, "storytime"]
     (root.parent / "facts-away").rename(root / "facts")
     assert insp.scan()[1]["guideline"]["text"] == "One fact a sentence."
+
+
+def _studied(core: Core, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Two example videos whose analysis and profile are already cached (no media)."""
+    root = _folder(core)
+    (root / "a.mp4").write_bytes(b"one")
+    (root / "b.mp4").write_bytes(b"two")
+    insp = core.inspiration
+    monkeypatch.setattr(insp, "_clip", lambda v: {"content_hash": v["content_hash"],
+                                                  "path": v["path"]})
+    insp.scan()
+    s = insp.get(ROOT_SET)
+    for v in s["videos"]:
+        folder = core.analyzer.folder(v)
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("probe.json", "analysis.json", "transcript.json"):
+            (folder / name).write_text("{}", encoding="utf-8")
+    profile = insp._cache(s) / f"{insp._fingerprint(s)}.json"
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    profile.write_text(json.dumps({"set": ROOT_SET, "status": "ready"}), encoding="utf-8")
+    (insp._cache(s) / "x_p1.jpg").write_bytes(b"sheet")
+    return [core.analyzer.folder(v) for v in s["videos"]]
+
+
+def test_the_study_is_redone_from_scratch(core: Core,
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    insp = core.inspiration
+    folders = _studied(core, monkeypatch)
+    insp.save_guideline(ROOT_SET, "Old study: cut fast.", source="claude")
+    assert insp.cached_profile(ROOT_SET) is not None
+    assert insp.guideline(ROOT_SET)["before_redo"] is False
+
+    s = insp.redo(ROOT_SET, source="claude")
+    assert insp.cached_profile(ROOT_SET) is None  # the next call analyses again
+    assert not insp._cache(s).exists()  # look sheets and thumbs too
+    for folder in folders:  # the scenes, loudness and words are gone; the probe stays
+        assert sorted(p.name for p in folder.iterdir()) == ["probe.json"]
+    old = s["guideline"]
+    assert old["text"] == "Old study: cut fast." and old["before_redo"] is True
+    assert insp.guidelines()[0]["before_redo"] is True
+    assert "again from scratch (2 videos)" in core.activity.recent(1)[0]["summary"]
+    assert "guideline 1 (version 1) is from the old study" in \
+        core.activity.recent(1)[0]["summary"]
+
+    new = insp.save_guideline(ROOT_SET, "New study: let the footage breathe.")["guideline"]
+    assert (new["version"], new["before_redo"]) == (2, False)
+    assert insp.guideline(ROOT_SET, version=1)["before_redo"] is True  # history kept
+
+
+def test_a_redo_waits_for_a_running_study_and_needs_videos(
+        core: Core, monkeypatch: pytest.MonkeyPatch) -> None:
+    insp = core.inspiration
+    _studied(core, monkeypatch)
+    job = core.jobs.submit("inspiration", {"set": ROOT_SET})  # queued: jobs not started
+    with pytest.raises(FvsError) as busy:
+        insp.redo(ROOT_SET)
+    assert busy.value.code.value == "WRONG_STATE" and job["id"] in busy.value.fix
+    assert insp.cached_profile(ROOT_SET) is not None  # nothing was thrown away
+    core.jobs.cancel(job["id"])
+    (_folder(core) / "empty").mkdir()
+    for bad in ("empty", "nope"):
+        with pytest.raises(FvsError):
+            insp.redo(bad)

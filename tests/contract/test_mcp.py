@@ -350,6 +350,34 @@ def test_guidelines_are_read_saved_and_followed_over_mcp(client: TestClient,
     assert error_of(wrong)["code"] == "NOT_FOUND" and "1 (storytime)" in error_of(wrong)["fix"]
 
 
+def test_a_guideline_from_before_a_redo_is_not_shown_over_mcp(
+        client: TestClient, mcore: Core, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = mcore.config.folders.expanded().inspiration
+    (root / "storytime").mkdir(parents=True)
+    (root / "storytime" / "a.mp4").write_bytes(b"one")
+    insp = mcore.inspiration
+    monkeypatch.setattr(insp, "_clip", lambda v: {"content_hash": v["content_hash"],
+                                                  "path": v["path"]})
+    insp.scan()
+    insp.save_guideline("storytime", "Cut every second.")
+    mcore.settings.update({"defaults.inspiration_set": "storytime"})
+    monkeypatch.setattr(insp, "profile", lambda name, page=1: (
+        {"status": "analysing", "set": "storytime", "job_id": "j", "summary": "busy"}, None))
+    out = call(client, "fvs_inspiration", {"redo": True})
+    redone = json.loads(out["content"][-1]["text"])  # a tool with images answers in text
+    assert redone["status"] == "analysing"
+    assert "text" not in redone["guideline"] and redone["guideline"]["before_redo"]
+    brief = call(client, "fvs_guide", {"sections": ["inspiration"]})["structuredContent"][
+        "inspiration"]
+    hidden = brief["guideline"]
+    assert "text" not in hidden and hidden["before_redo"] and "redone" in hidden["note"]
+    assert any("from scratch" in a["summary"] for a in mcore.activity.recent(5))
+    insp.save_guideline("storytime", "Let the footage breathe.")
+    brief = call(client, "fvs_guide", {"sections": ["inspiration"]})["structuredContent"][
+        "inspiration"]
+    assert brief["guideline"]["text"] == "Let the footage breathe."
+
+
 def test_clips_are_marked_and_a_project_is_made_from_a_range_over_mcp(client: TestClient,
                                                                        mcore: Core) -> None:
     n = add_clip(mcore, duration_s=90)

@@ -498,7 +498,7 @@ function Folders({ data, onSaved }: { data: SettingsPayload; onSaved: (m: string
 interface InspirationVideo { number: number; file_name: string; content_hash: string;
   note: string }
 interface Guideline { number: number; version: number; text: string; author: string;
-  saved_at: string; words: number }
+  saved_at: string; words: number; before_redo: boolean }
 interface InspirationSet { name: string; folder: string; videos: InspirationVideo[];
   guideline: Guideline | null }
 
@@ -522,7 +522,8 @@ function GuidelineEditor({ set, onSaved }: { set: InspirationSet;
     <details className="guideline">
       <summary>
         {g ? <><b>Guideline {g.number}</b> · version {g.version} · {n(g.words)} words ·
-          saved {day(g.saved_at)} by {g.author === "claude" ? "Claude" : "you"}</>
+          saved {day(g.saved_at)} by {g.author === "claude" ? "Claude" : "you"}
+          {g.before_redo && <> · <Mark status="warn" /> made from the old study</>}</>
           : <>No written guideline yet</>}
       </summary>
       <div className="stack-s" style={{ marginTop: 8 }}>
@@ -549,6 +550,14 @@ function InspirationSets({ onSaved }: { onSaved: (m: string) => void }) {
     sets: InspirationSet[] }>("/api/inspiration", ONCE);
   const action = useAction();
   const sets = data?.sets.filter((s) => s.videos.length || s.guideline) ?? [];
+  const [redoing, setRedoing] = useState<string | null>(null);
+
+  const redo = (name: string) => action.run(async () => {
+    await api(`/api/inspiration/${encodeURIComponent(name)}/redo`, { method: "POST" });
+    setRedoing(null);
+    reload();
+    onSaved(`Studying ${name} again from scratch. Ask Claude for a new guideline once it's done.`);
+  });
 
   const choose = (name: string) => action.run(async () => {
     await api("/api/settings", { method: "PATCH", body: { "defaults.inspiration_set": name } });
@@ -593,7 +602,11 @@ function InspirationSets({ onSaved }: { onSaved: (m: string) => void }) {
         {" "}<span className="mono">{data.folder}</span>.</p>}
       {sets.map((s) => (
         <div key={s.name} className="divide stack-s">
-          <b>{s.name}</b>
+          <div className="section-head">
+            <b>{s.name}</b>
+            {s.videos.length > 0 && <button type="button" className="quiet"
+              onClick={() => setRedoing(s.name)}>Redo the study</button>}
+          </div>
           <GuidelineEditor set={s} onSaved={(m) => { reload(); onSaved(m); }} />
           <div className="insp-videos">
             {s.videos.map((v) => (
@@ -609,6 +622,14 @@ function InspirationSets({ onSaved }: { onSaved: (m: string) => void }) {
           </div>
         </div>
       ))}
+      <Confirm open={redoing !== null} title={`Redo the study of ${redoing ?? ""}?`}
+        action="Redo the study" busy={action.busy} onCancel={() => setRedoing(null)}
+        onConfirm={() => redoing && redo(redoing)}>
+        <p>FVS analyses every example video again from scratch: shots, sound and words.
+          What it measured before is thrown away.</p>
+        <p>The written guideline is kept, but it was made from the old study, so Claude
+          won't read it any more. Ask Claude to study the set and write a new one.</p>
+      </Confirm>
     </section>
   );
 }

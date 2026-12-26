@@ -412,6 +412,14 @@ def add_web_routes(app: FastAPI, core: Core) -> None:  # noqa: C901 - one route 
                                     data: Annotated[dict[str, Any], Body()]) -> dict[str, Any]:
         return await run(core.inspiration.save_guideline, name, str(data.get("text", "")))
 
+    @app.post("/api/inspiration/{name}/redo")
+    async def inspiration_redo(name: str) -> dict[str, Any]:
+        """Study the set again from scratch; the analysis runs as a job."""
+        s = await run(core.inspiration.redo, name)
+        data, _sheet = await run(core.inspiration.profile, name)
+        return {"set": s, "status": data.get("status"), "job_id": data.get("job_id"),
+                "summary": data.get("summary")}
+
     @app.get("/api/inspiration/{name}/thumbs/{content_hash}.jpg")
     async def inspiration_thumb(name: str, content_hash: str) -> Response:
         return Response(await run(core.inspiration.thumb, name, content_hash),

@@ -43,3 +43,23 @@ def test_profile_look_sheet_guide_and_pacing(lib_core: Core, clips: dict[str, Pa
     brief = guide(core, GuideArgs(sections=["inspiration"]))["inspiration"]
     assert brief["set"] == "volcano" and brief["measures"]["median_shot_s"]
     assert not list(folder.glob("*.json")) and not list(folder.glob("*.jpg"))  # read-only
+
+
+def test_the_study_is_redone_on_real_videos(lib_core: Core, clips: dict[str, Path]) -> None:
+    core = lib_core
+    folder = core.config.folders.expanded().inspiration / "volcano"
+    link_or_copy(clips["landscape.mp4"], folder / "landscape.mp4")
+    core.jobs.start()
+    first, _ = core.inspiration.profile("volcano")
+    assert first["status"] == "ready"
+    core.inspiration.save_guideline("volcano", "Hold every shot.")
+
+    core.inspiration.redo("volcano")
+    assert core.inspiration.cached_profile("volcano") is None
+    again, _ = core.inspiration.profile("volcano", inline_limit_s=0)
+    assert again["status"] == "analysing"  # nothing cached: everything is measured again
+    wait_for(lambda: core.jobs.get(again["job_id"])["state"] in ("done", "failed"), 120)
+    assert core.jobs.get(again["job_id"])["state"] == "done"
+    profile, sheet = core.inspiration.profile("volcano")
+    assert profile["per_video"][0]["shots"] == first["per_video"][0]["shots"]
+    assert sheet is not None and core.inspiration.guideline("volcano")["before_redo"]

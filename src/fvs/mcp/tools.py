@@ -80,7 +80,8 @@ def _inspiration_brief(core: Core) -> dict[str, Any]:
     name = core.settings.get().defaults.inspiration_set
     profile = core.inspiration.cached_profile(name)
     written = {"guidelines": core.inspiration.guidelines(),
-               "guideline": core.inspiration.guideline(name) if name else None}
+               "guideline": _guideline_view(core.inspiration.guideline(name)) if name
+               else None}
     if not name:
         return {"set": None, **written, "note": "No inspiration set is chosen. If the "
                 "creator has example videos, fvs_inspiration lists the sets."}
@@ -110,6 +111,22 @@ class InspirationArgs(Args):
         None, description="The set's written guideline to keep, the whole text: how "
                           "videos in this style are made (look, script, do and do not). "
                           "It replaces the last one; older versions are kept")
+    redo: bool = Field(
+        False, description="Redo the study from scratch: analyse every example video "
+                           "again (shots, loudness, words) and rebuild the profile and "
+                           "look sheet. The saved guideline was written from the old study, "
+                           "so its text is no longer returned: write a new one from the "
+                           "fresh study and save it with guideline")
+
+
+def _guideline_view(g: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The guideline as Claude sees it: one written before the study was redone is named
+    but not shown, so the new study is read on its own."""
+    if g is None or not g.get("before_redo"):
+        return g
+    return {k: v for k, v in g.items() if k != "text"} | {
+        "note": "Written before the study was redone. Study the examples again, then "
+                "save a new guideline with fvs_inspiration guideline."}
 
 
 def _set_name(core: Core, ref: Ref | None) -> str | None:
@@ -121,6 +138,12 @@ def _set_name(core: Core, ref: Ref | None) -> str | None:
 
 def inspiration(core: Core, a: InspirationArgs) -> Seen:
     wanted = _set_name(core, a.set)
+    if a.redo:
+        name = core.inspiration.choose(wanted)
+        if name is None:
+            raise FvsError(ErrorCode.SPEC_INVALID, "Which set should be studied again?",
+                           "Pass set with redo.")
+        core.inspiration.redo(name, source="claude")
     if a.guideline is not None:
         name = core.inspiration.choose(wanted)
         if name is None:
@@ -137,7 +160,7 @@ def inspiration(core: Core, a: InspirationArgs) -> Seen:
                                       source="claude")
     data, sheet = core.inspiration.profile(wanted, page=a.page)
     if data.get("set"):
-        data = {**data, "guideline": core.inspiration.guideline(data["set"])}
+        data = {**data, "guideline": _guideline_view(core.inspiration.guideline(data["set"]))}
     return Seen([sheet] if sheet else [], data)
 
 
@@ -760,8 +783,10 @@ def build_registry() -> Registry:
                "of 3 frames per video for what is not measured (caption look, framing, "
                "colour). Use it before writing scripts and planning edits, and match it. "
                "Never use these videos as footage. Also returns the set's written "
-               "guideline, and saves a new one when guideline is passed. A first analysis "
-               "may return a job_id. Free.", InspirationArgs, inspiration, images=True,
+               "guideline, and saves a new one when guideline is passed. redo studies the "
+               "examples again from scratch, setting aside what was saved before. A first "
+               "analysis may return a job_id. Free.", InspirationArgs, inspiration,
+               images=True,
                example='{"set": "perfume"}'))
     r.add(Tool("fvs_settings", "Settings", "Read or change settings: video length, daily "
                "character budget, export folder, default template and voice, renders at "

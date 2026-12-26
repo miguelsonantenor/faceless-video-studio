@@ -178,10 +178,28 @@ def test_inspiration_sets_and_notes(client: TestClient, core: Core) -> None:
     saved = client.put("/api/inspiration/perfume/guideline", json={"text": "Cuts only."})
     assert saved.json()["guideline"] | {"saved_at": ""} == {
         "number": 1, "version": 1, "text": "Cuts only.", "author": "creator", "words": 2,
-        "saved_at": ""}
+        "saved_at": "", "before_redo": False}
     assert client.put("/api/inspiration/perfume/guideline",
                       json={"text": ""}).status_code == 422
 
+
+
+def test_the_study_is_redone_from_the_web_app(client: TestClient, core: Core,
+                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    root = core.config.folders.expanded().inspiration
+    (root / "perfume").mkdir(parents=True)
+    (root / "perfume" / "a.mp4").write_bytes(b"one")
+    insp = core.inspiration
+    monkeypatch.setattr(insp, "_clip", lambda v: {"content_hash": v["content_hash"],
+                                                  "path": v["path"]})
+    monkeypatch.setattr(insp, "profile", lambda name, page=1: (
+        {"status": "analysing", "set": name, "job_id": "j", "summary": "busy"}, None))
+    client.put("/api/inspiration/perfume/guideline", json={"text": "Cuts only."})
+    r = client.post("/api/inspiration/perfume/redo").json()
+    assert (r["status"], r["job_id"]) == ("analysing", "j")
+    assert r["set"]["guideline"]["before_redo"] is True  # the creator still sees its text
+    assert r["set"]["guideline"]["text"] == "Cuts only."
+    assert client.post("/api/inspiration/nope/redo").status_code == 404
 
 def test_open_folder_opens_only_fvs_folders(client: TestClient, core: Core,
                                             monkeypatch: pytest.MonkeyPatch) -> None:

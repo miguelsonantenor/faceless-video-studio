@@ -78,6 +78,19 @@ class Analyzer:
             out.add("shots")
         return out
 
+    def forget(self, clip: dict[str, Any], extras: set[str] | frozenset[str]) -> None:
+        """Drop the cached analysis behind ``extras``, so the next analyze computes it
+        again. The probe and the contact sheet stay: they only describe the file."""
+        names = []
+        if extras & DETECT_EXTRAS:
+            names.append("analysis.json")
+        if "transcript" in extras:
+            names.append("transcript.json")
+        if "shots" in extras:
+            names.append("shots.json")
+        for name in names:
+            (self.folder(clip) / name).unlink(missing_ok=True)
+
     def estimate_seconds(self, clip: dict[str, Any], parts: set[str]) -> float:
         duration = float(clip.get("duration_s") or 0.0)
         pixels = float((clip.get("width") or 1920) * (clip.get("height") or 1080))

@@ -12,7 +12,8 @@ sentence length, the hook and the ending, the share of the video with speech, an
 loudness, each as the median and range across the set plus the value per video. A look
 sheet shows three frames of each video, so Claude can judge what is not measured
 (caption look, framing, colour, transitions). The profile is cached by a fingerprint of
-the videos and their notes.
+the videos and their notes. ``redo`` throws all of that away and studies the set again
+from scratch.
 
 A set also carries its written guideline (INS-4): how videos in that style are made, as
 Claude worked it out from the examples and as the creator corrected it. It is kept in
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import statistics
 import time
 import uuid
@@ -209,17 +211,22 @@ class Inspiration:
     # ---- the written guideline -----------------------------------------------------
 
     def guideline(self, name: str, version: int | None = None) -> dict[str, Any] | None:
-        """The set's guideline, the latest version unless one is asked for."""
+        """The set's guideline, the latest version unless one is asked for.
+        ``before_redo`` is true when it was saved before the study was last redone."""
         with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT * FROM inspiration_guidelines WHERE set_name = ? AND "
                 "(version = ? OR ? IS NULL) ORDER BY version DESC LIMIT 1",
                 (name, version, version)).fetchone()
+            redone = conn.execute("SELECT study_redone_at FROM inspiration_sets WHERE "
+                                  "name = ?", (name,)).fetchone()
         if row is None:
             return None
+        redone_at = redone["study_redone_at"] if redone else None
         return {"number": row["number"], "version": row["version"], "text": row["text"],
                 "author": row["author"], "saved_at": row["created_at"],
-                "words": len(row["text"].split())}
+                "words": len(row["text"].split()),
+                "before_redo": bool(redone_at and row["created_at"] < redone_at)}
 
     def guidelines(self) -> list[dict[str, Any]]:
         """Every guideline there is, by number, without its text."""
@@ -229,7 +236,8 @@ class Inspiration:
                 "ORDER BY MIN(number)")]
         found = [(name, self.guideline(name)) for name in names]
         return [{"number": g["number"], "set": name, "version": g["version"],
-                 "words": g["words"], "saved_at": g["saved_at"]} for name, g in found if g]
+                 "words": g["words"], "saved_at": g["saved_at"],
+                 "before_redo": g["before_redo"]} for name, g in found if g]
 
     def with_guideline(self, ref: int | str) -> str:
         """The name of the set whose guideline is meant: its number, or the set's name."""
@@ -333,6 +341,36 @@ class Inspiration:
             return None
         path = self._cache(s) / f"{self._fingerprint(s)}.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    def redo(self, name: str, source: Source = "creator") -> dict[str, Any]:
+        """Study the set again from scratch: forget every video's scenes, loudness and
+        words, and the set's profile and look sheets, so the next profile analyses it all
+        again. The guideline is kept (every version is), but one saved before now is
+        marked ``before_redo``: it was written from the old study."""
+        self.scan()
+        s = self.get(name)
+        if not s["videos"]:
+            raise FvsError(ErrorCode.NOT_FOUND, f"The inspiration set {name!r} has no "
+                           "videos.", f"Put example videos in {s['folder']}, then try again.")
+        busy = [j for j in self.jobs.active()
+                if j["kind"] == "inspiration" and j["payload"].get("set") == name]
+        if busy:
+            raise FvsError(ErrorCode.WRONG_STATE, f"The inspiration set {name!r} is being "
+                           "analysed right now.", f"Wait for job {busy[0]['id']} with "
+                           "fvs_job_get, or cancel it, then redo the study.")
+        for video in s["videos"]:
+            self.analyzer.forget(self._clip(video), EXTRAS)
+        shutil.rmtree(self._cache(s), ignore_errors=True)  # profiles, look sheets, thumbs
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE inspiration_sets SET study_redone_at = ? WHERE id = ?",
+                         (now_iso(), s["id"]))
+        g = self.guideline(name)
+        self.activity.add(f"Started the study of the inspiration set {name!r} again from "
+                          f"scratch ({len(s['videos'])} videos)"
+                          + (f"; guideline {g['number']} (version {g['version']}) is from "
+                             "the old study." if g else "."),
+                          source=source, tool="fvs_inspiration" if source == "claude" else None)
+        return self.get(name)
 
     def profile(self, name: str | None, *, page: int = 1,
                 inline_limit_s: float = INLINE_LIMIT_S) -> tuple[dict[str, Any], bytes | None]:
